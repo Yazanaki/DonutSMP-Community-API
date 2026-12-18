@@ -15,7 +15,7 @@ Because the data comes from mod users, the API knows a player when a mod user ha
 
 ## I want to read data (bots and websites)
 
-Reading is open. Ask the person running the API for its address (we call it `API` below).
+Reading is open. The address is shown on the project's page (we call it `API` below).
 
 ```bash
 curl API/v1/balance/Steve            # { "name": "Steve", "balance": "1500000.50", "stale": false, ... }
@@ -48,7 +48,7 @@ Every route, with examples: **[API reference](docs/API.md)**.
 
 The mod is a normal Fabric client mod for **Minecraft 26.1 and newer**. Install it like any other Fabric mod (needs Fabric Loader and Fabric API). It works in the background: you do not need to do anything while you play.
 
-First time: run `/donutapi signin`. This proves to the API that you own your Minecraft account, using the same Mojang call the game makes when joining a server. No password or Minecraft token is sent to the API. If the mod does not already know the API's address, run `/donutapi url https://...` first.
+Installing the mod is the opt-in. There are no commands and it never writes to your chat. On your first time on DonutSMP it signs in by itself, using the same Mojang call the game makes when joining a server, to prove you own your Minecraft account. No password or Minecraft token is sent to the API.
 
 **What it sends**
 
@@ -63,36 +63,11 @@ First time: run `/donutapi signin`. This proves to the API that you own your Min
 - Click, place, craft or run any command except the balance command below.
 - Send other players' stats (the API only accepts your stats from your own account).
 
-**The balance command.** In the background the mod runs `/bal` for you: your own balance every 5 minutes, and another player's balance when someone asks the API for it. It sends at most one command every 30 seconds, waits a minute after you join, and hides the reply from your chat. **This is an automated command. Check that DonutSMP allows it before you use the mod.** You can turn each part off.
+**The balance command.** In the background the mod runs `/bal` for you: your own balance every 5 minutes, and another player's balance when someone asks the API for it. It sends at most one command every 30 seconds, waits a minute after you join, and hides the reply from your chat. **This is an automated command. Check that DonutSMP allows it before you use the mod.**
 
-| Command | What it does |
-|---|---|
-| `/donutapi status` | Shows what is running, when your balance was last checked, and queued reports |
-| `/donutapi on` / `off` | Turn all reporting on or off |
-| `/donutapi bal on` / `off` | Your own balance check on a timer |
-| `/donutapi bal interval <minutes>` | How often (3 to 1440, default 5) |
-| `/donutapi lookups on` / `off` | Checking other players when the API asks |
-| `/donutapi events on` / `off` | Reporting payments |
-| `/donutapi signin` | Sign in with your Minecraft account |
-| `/donutapi url <https://...>` | Set the API address |
-| `/donutapi dump` | Shows the sidebar lines the mod reads (useful for bug reports) |
-
-Settings live in `config/donutapi.json`. Reports that cannot be delivered (API down) are saved to `config/donutapi-queue.json` and retried.
+**Settings** are in `config/donutapi.json` (restart the game after editing): `enabled`, `balTimer`, `balIntervalMin` (3 or more), `lookups`, `events`, `serverAddresses`. Progress is written to the game log (search for `donutapi`). Reports that cannot be delivered (API down) are saved to `config/donutapi-queue.json` and retried. To stop everything, set `"enabled": false` or remove the mod.
 
 Build it yourself: [mod/README.md](mod/README.md).
-
-## I want to run my own API
-
-You need Node 18+ and, for real use, a MariaDB or MySQL database. Without `DB_HOST` it runs in memory, which loses data on restart and is for trying it out.
-
-```bash
-cp .env.example .env     # set TOKEN_SECRET (any long random string) and DB_*; the app reads this file
-npm install
-npm start
-npm test
-```
-
-Tables are created and migrated when it starts. To make it reachable from the internet (always-on host, database, HTTPS) read **[Hosting it publicly](docs/HOSTING.md)**.
 
 ## How the data is checked
 
@@ -113,4 +88,4 @@ MIT, copyright Yazanaki Empire (DEMXN13). Anyone may use, change and share it, a
 
 ## More
 
-[API reference](docs/API.md) · [Mod design](docs/mod-spec.md) · [Hosting](docs/HOSTING.md) · [Contributing](CONTRIBUTING.md)
+[API reference](docs/API.md) · [Mod design](docs/mod-spec.md) · [Contributing](CONTRIBUTING.md)

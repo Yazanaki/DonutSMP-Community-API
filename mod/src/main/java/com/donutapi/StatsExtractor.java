@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 /**
  * Finds stats in the lines of the sidebar. Each stat has one regex with a single capture group; the
  * first line that matches wins. The regexes live in the config file because the server's wording is
- * not something the mod can know in advance: use {@code /donutapi dump} to see the real lines.
+ * not something the mod can know in advance: use the game log / a screenshot to see the real lines.
  */
 public final class StatsExtractor {
     private StatsExtractor() {}

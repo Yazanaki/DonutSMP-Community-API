@@ -19,11 +19,6 @@ Uses Fabric Loom 1.20 (the non-remapping plugin `net.fabricmc.fabric-loom`, for 
 
 ## First run
 
-1. Set `DEFAULT_API_URL` in `Config.java` before publishing (so players need no setup), or use `/donutapi url https://your-api`.
-2. `/donutapi signin`: proves to the API that you own the account (Mojang's `joinServer`), stores a token in `config/donutapi.json`.
-3. Join DonutSMP, run `/donutapi dump` to see the sidebar lines the mod reads and what it would send,
-   then fix the patterns in `config/donutapi.json` until the right stats show up.
+The API address is the constant `Config.API_URL`; it is fixed in the build, so a release must set it. There are no commands: on the first time on a configured server the mod signs in by itself (Mojang's `joinServer`) and stores a token in `config/donutapi.json`. Progress goes to the game log.
 
-## Commands
-
-`/donutapi status | on | off | signin | url <https://...> | dump | bal on|off|interval <min> | lookups on|off | events on|off`
+To check the sidebar patterns, join DonutSMP with a build and look at the log, then fix `patterns` in `config/donutapi.json` until the right stats are reported. Settings: `enabled`, `balTimer`, `balIntervalMin`, `lookups`, `events`, `serverAddresses`, `patterns`, `replyPattern`, `eventRules`.

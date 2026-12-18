@@ -32,7 +32,7 @@ final class Api {
     /** Throws IOException for a transport failure or a reply bigger than 1 MB (never a silently empty reply). */
     static Reply postRaw(String path, String body, String bearer) throws IOException, InterruptedException {
         String base = Config.get().api();
-        if (base.isEmpty()) throw new IOException("no API address set (use /donutapi url <https://...>)");
+        if (base.isEmpty()) throw new IOException("this build has no API address");
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base + path))
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")

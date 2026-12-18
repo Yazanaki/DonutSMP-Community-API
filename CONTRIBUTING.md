@@ -13,25 +13,19 @@ A one-way, public data API for DonutSMP, fed by a client mod that reads what the
 - Letting one token report for more than one account.
 - API routes for transfer history between two given players, or proximity.
 - Branding that suggests the project is official DonutSMP.
-- Chat output from the mod unless the player typed a `/donutapi` command.
+- Chat output from the mod, or commands the player has to type. The mod works by being installed.
 
 If you are unsure, open an issue before writing code.
 
 ## Setting up
 
-API (Node 18+):
-
-```bash
-npm install
-npm test            # node --test test/*.test.js
-npm start           # in-memory store unless DB_HOST is set (see .env.example)
-```
-
 Mod (Java 25, Fabric, Minecraft 26.1+): see [mod/README.md](mod/README.md). Run `./gradlew build` and `./gradlew test` in `mod/`. The tests for the pure parsing code (`Parse`, `StatsExtractor`, `EventParser`) do not need Minecraft.
+
+The API server is run by the maintainers and is not in this repository. [docs/API.md](docs/API.md) is the contract the mod talks to; changes to it are discussed in an issue first.
 
 ## How to help the most
 
-**Real samples.** The mod reads wording from DonutSMP (sidebar, `/bal` replies, payment lines). Wording we have seen is in the defaults; the rest is guessed. If you see a line the mod misses, open an issue with the exact text (you can remove other players' names) from `/donutapi dump` or your chat log. Auction, order and `/sell` income lines are still unknown.
+**Real samples.** The mod reads wording from DonutSMP (sidebar, `/bal` replies, payment lines). Wording we have seen is in the defaults; the rest is guessed. If you see a line the mod misses, open an issue with the exact text (you can remove other players' names) from a screenshot or your game log. Auction, order and `/sell` income lines are still unknown.
 
 **Other Minecraft versions.** The mod is built for 26.1. Reports and fixes for 26.2 to 26.4 are welcome.
 
@@ -40,13 +34,11 @@ Mod (Java 25, Fabric, Minecraft 26.1+): see [mod/README.md](mod/README.md). Run 
 ## Pull requests
 
 - Keep each PR to one change. Explain what it does and why.
-- Add or update a test for new logic. Money is always BigInt cents inside the API and a decimal string on the wire; never use floats for money.
-- Update `docs/API.md` if a route changes, and keep the README accurate for users.
-- Do not commit secrets, tokens, `.env` or your `config/donutapi.json`.
+- Add or update a test for new logic. Money is a decimal string on the wire; never use floats for money.
+- Keep the README accurate for users.
+- Do not commit secrets, tokens or your `config/donutapi.json`.
 - Match the existing code. Small and boring is better than clever.
 - Say what you tested and what you could not (for example "not run in game").
-
-Database changes must be safe on an existing database: new columns and tables are created by `init()` in `src/store/mysql.js`, and old data is never dropped without a migration.
 
 ## License
 
