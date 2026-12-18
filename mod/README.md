@@ -2,7 +2,7 @@
 
 Unofficial Fabric client mod (Minecraft 26.1+) that reports your own DonutSMP stats and payments to the
 Community API. See [docs/mod-spec.md](../docs/mod-spec.md) for what it does and why.
-
+**Status: written but never compiled or run.** The Minecraft calls (scoreboard,
 **Status: written but never compiled or run.** The Minecraft calls in `Reporter.java` (scoreboard,
 the sidebar, `joinServer`, `sendCommand`, the game-message event) match what YazanakiClient compiles against 26.1, but this mod has not been built and may need small
 fixes when you build. The default sidebar patterns in `StatsExtractor.defaultPatterns()` are guesses.
