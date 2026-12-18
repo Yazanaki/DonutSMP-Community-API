@@ -26,7 +26,7 @@ public final class DonutApiMod implements ClientModInitializer {
                         .then(ClientCommandManager.literal("on").executes(ctx -> { Config.get().enabled = true; Config.save(); Reporter.reset(); say("Reporting is on."); return 1; }))
                         .then(ClientCommandManager.literal("off").executes(ctx -> { Config.get().enabled = false; Config.save(); say("Reporting is off."); return 1; }))
                         .then(ClientCommandManager.literal("lookups")
-                                .then(ClientCommandManager.literal("on").executes(ctx -> { Config.get().lookups = true; Config.save(); say("Lookups on: when someone asks the API for a player it has no balance for, this client runs /bal for that player (at most one every 10 s). Make sure the server allows that."); return 1; }))
+                                .then(ClientCommandManager.literal("on").executes(ctx -> { Config.get().lookups = true; Config.save(); say("Lookups on (default): when someone asks the API for a player it has no balance for, this client runs /bal for that player (at most one every 10 s). Make sure the server allows that."); return 1; }))
                                 .then(ClientCommandManager.literal("off").executes(ctx -> { Config.get().lookups = false; Config.save(); say("Lookups off."); return 1; })))
                         .then(ClientCommandManager.literal("signin").executes(ctx -> {
                             if (Config.get().api().isEmpty()) { say("Set the API address first: /donutapi url https://..."); return 0; }

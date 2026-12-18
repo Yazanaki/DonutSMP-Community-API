@@ -56,12 +56,12 @@ On first run the mod calls `POST /v1/auth/start`, joins that `serverId` with Moj
 - Roster: `POST /v1/ingest/online` every 60 s while on DonutSMP.
 - Reports queue on disk if the API is down; HTTP runs on a worker thread, HTTPS only.
 
-## On-demand lookups (off by default)
+## On-demand lookups (on by default)
 
-`/donutapi lookups on` lets the API borrow your client to read other players' balances, but only when someone has just asked
-for one. The mod claims a queued name that is in your tab list, runs `/bal <name>` once, hides that reply line, parses the amount
+Unless you run `/donutapi lookups off`, the API borrows your client to read other players' balances, but only when someone has just asked
+for one. The mod claims a queued name (the player can be offline; Bedrock `.names` work), runs `/bal <name>` once, hides that reply line, parses the amount
 (`lookupPattern` in the config; a guess until checked against the real reply) and posts it back. At most one lookup every 10 seconds.
-It is an automated command: **check that the server allows it first.**
+It is an automated command, so it is on by default only because the project owner chose that: **check that the server allows it.**
 
 ## Auction house (later)
 

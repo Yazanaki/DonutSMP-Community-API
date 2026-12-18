@@ -27,8 +27,8 @@ public final class Config {
     public List<String> serverAddresses = List.of("donutsmp.net");
     public Map<String, String> patterns = StatsExtractor.defaultPatterns();
     public String rankPattern = "";   // optional: one capture group, matched against the sidebar lines
-    // On-demand lookups of other players' balances (see Lookup). Off by default: it runs a command for you.
-    public boolean lookups = false;
+    // On-demand lookups of other players' balances (see Lookup). On by default: it runs a command for you, only when the API asks.
+    public boolean lookups = true;
     public String lookupCommand = "bal {name}";
     /** One capture group: the amount in the command's reply. A guess; check it with the server's real reply. */
     public String lookupPattern = "(?i)balance\\W*\\$?\\s*([0-9][0-9.,]*\\s*[KMBT]?)";

@@ -90,27 +90,42 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
   // ── On-demand lookups ───────────────────────────────────────────────────
   // A read of a player nobody has reported recently queues a lookup. A mod that opted in claims it,
   // runs /bal for that name and posts the answer. The queue lives in memory: a restart just forgets it.
-  const wanted = new Map();    // lowercase name -> { name, at }
-  const claimed = new Map();   // lowercase name -> { by (uuid), at }
+  const wanted = new Map();    // lowercase name -> { name, uuid, at }
+  const claimed = new Map();   // lowercase name -> { by (uuid), name, uuid, at }
+  // The balance command takes a name, but the store is keyed by UUID, so the API resolves it (the mod needs no tab list).
+  // Bedrock names start with "." and have no Mojang account: they get a stable made-up id from the name.
+  // shortcut: Bedrock ids are not the real Floodgate ones, so they never merge with that player's own reports.
+  const uuidCache = new Map();
+  const resolveUuid = async (nm) => {
+    const k = nm.toLowerCase();
+    if (uuidCache.has(k)) return uuidCache.get(k);
+    let id = null;
+    if (nm.startsWith(".")) id = crypto.createHash("sha1").update("bedrock:" + k).digest("hex").slice(0, 32);
+    else {
+      try {
+        const r = await fetchImpl(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(nm)}`, { signal: AbortSignal.timeout(5000) });
+        if (r.status === 200) id = V.uuid((await r.json()).id);
+      } catch { /* Mojang down: no lookup queued this time */ }
+    }
+    if (id && uuidCache.size < 5000) uuidCache.set(k, id);
+    return id;
+  };
   const sweepLookups = (now) => {
     for (const [k, v] of wanted) if (now - v.at > 120_000) wanted.delete(k);
     for (const [k, v] of claimed) if (now - v.at > 60_000) claimed.delete(k);
   };
   const playerOnly = [requireRole(config, "player"), writeLimit];
 
-  // `names` is who the mod can see in its tab list (it can only look up players it can resolve to a UUID).
+  // Hands one queued name (with its UUID) to the asking mod and marks it theirs.
   app.post("/v1/work/claim", ...playerOnly, async (req, res) => {
-    const names = Array.isArray(req.body && req.body.names) ? req.body.names.slice(0, 600) : [];
     const now = clock();
     sweepLookups(now);
     const out = [];
-    for (const n of names) {
-      const k = typeof n === "string" ? n.toLowerCase() : "";
-      const w = wanted.get(k);
-      if (!w || out.length >= 3) continue;
+    for (const [k, w] of wanted) {
       wanted.delete(k);
-      claimed.set(k, { by: req.who.uuid, at: now });
+      claimed.set(k, { by: req.who.uuid, name: w.name, uuid: w.uuid, at: now });
       out.push({ name: w.name });
+      break;
     }
     res.json({ lookups: out });
   });
@@ -122,7 +137,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
       const k = typeof b.name === "string" ? b.name.toLowerCase() : "";
       const c = claimed.get(k);
       if (!c || c.by !== req.who.uuid) return res.status(403).json({ error: "this lookup was not claimed by you" });
-      const r = V.playerObservation({ uuid: b.uuid, name: b.name, stats: { money: b.money } }, clock());
+      const r = V.playerObservation({ uuid: c.uuid, name: c.name, stats: { money: b.money } }, clock());
       if (r.error) return res.status(400).json({ error: r.error });
       claimed.delete(k);
       await store.upsertPlayer(r.value, req.who.id);
@@ -151,7 +166,11 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
       refreshing = true;
       sweepLookups(now);
       const k = nm.toLowerCase();
-      if (!wanted.has(k) && !claimed.has(k) && wanted.size < 200) wanted.set(k, { name: nm, at: now });
+      if (!wanted.has(k) && !claimed.has(k) && wanted.size < 200) {
+        const uuid = await resolveUuid(nm);
+        if (uuid) wanted.set(k, { name: nm, uuid, at: now });
+        else refreshing = false;
+      }
       const end = Date.now() + Math.min(Math.max(Number(req.query.wait) || 0, 0), 10) * 1000;
       while (Date.now() < end) {
         await new Promise((r) => setTimeout(r, 250));

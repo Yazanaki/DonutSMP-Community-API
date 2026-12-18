@@ -211,7 +211,8 @@ test("sign-in: a Minecraft account proves itself to Mojang, gets a token, and ma
 test("on-demand lookups: a read queues one, only the claiming player can answer, ?wait returns the fresh balance", async () => {
   const config = load({ TOKEN_SECRET: "secret-secret", REPORTER_KEYS: "alice:s3cret" });
   const store = new MemoryStore();
-  const app = createApp({ store, config, clock: () => 1_000_000_000_000 });
+  const mojang = async (url) => String(url).endsWith("/Alex") ? { status: 200, json: async () => ({ id: "33333333333333333333333333333333" }) } : { status: 404, json: async () => ({}) };
+  const app = createApp({ store, config, clock: () => 1_000_000_000_000, fetchImpl: mojang });
   const server = await new Promise((r) => { const s = http.createServer(app).listen(0, () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, path, body, key) => {
@@ -228,11 +229,16 @@ test("on-demand lookups: a read queues one, only the claiming player can answer,
     assert.deepEqual([r.status, r.body.refreshing], [404, true]);
     await call("GET", "/v1/balance/Alex");
 
-    // Only players can claim; names the mod can't see in its tab list stay queued.
-    assert.equal((await call("POST", "/v1/work/claim", { names: ["Alex"] }, "alice:s3cret")).status, 403);
-    assert.deepEqual((await call("POST", "/v1/work/claim", { names: ["Bob_"] }, mod)).body.lookups, []);
-    assert.deepEqual((await call("POST", "/v1/work/claim", { names: ["bob_", "alex"] }, mod)).body.lookups, [{ name: "Alex" }]);
-    assert.deepEqual((await call("POST", "/v1/work/claim", { names: ["alex"] }, other)).body.lookups, []);   // already claimed
+    // A name Mojang does not know is never queued; Bedrock names (leading ".") are.
+    r = await call("GET", "/v1/player/Nobody_");
+    assert.deepEqual([r.status, r.body.refreshing], [404, false]);
+    await call("GET", "/v1/balance/.Demigod3368");
+
+    // Only players can claim, no tab list needed; each name goes to one mod.
+    assert.equal((await call("POST", "/v1/work/claim", {}, "alice:s3cret")).status, 403);
+    assert.deepEqual((await call("POST", "/v1/work/claim", {}, mod)).body.lookups, [{ name: "Alex" }]);
+    assert.deepEqual((await call("POST", "/v1/work/claim", {}, other)).body.lookups, [{ name: ".Demigod3368" }]);
+    assert.deepEqual((await call("POST", "/v1/work/claim", {}, other)).body.lookups, []);
 
     // Someone else cannot answer it; the claimer can, and only with a valid amount.
     assert.equal((await call("POST", "/v1/work/result", { name: "Alex", uuid: ALEX, money: "5" }, other)).status, 403);
@@ -245,5 +251,7 @@ test("on-demand lookups: a read queues one, only the claiming player can answer,
     r = await waiting;
     assert.deepEqual([r.status, r.body.balance, r.body.refreshing], [200, "1234.50", false]);
     assert.equal((await call("POST", "/v1/work/result", { name: "Alex", uuid: ALEX, money: "1" }, mod)).status, 403);  // one answer per claim
+    assert.equal((await call("POST", "/v1/work/result", { name: ".Demigod3368", money: "7" }, other)).status, 200);
+    assert.equal((await call("GET", "/v1/balance/.Demigod3368")).body.balance, "7.00");
   } finally { server.close(); }
 });
