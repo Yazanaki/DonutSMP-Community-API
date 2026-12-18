@@ -1,55 +1,74 @@
-# Reporter mod spec (separate from the Empire mod)
+# DonutSMP Community API mod (client side)
 
-A small Fabric client mod, **not** part of the Yazanaki Empire mod: no Empire sign-in, no
-Yazanaki dependency, usable by anyone. It reads DonutSMP data the player already sees and
-reports it to this API. It lives in its own repo and jar.
+A normal Fabric client mod anyone can install. While the player is on DonutSMP it reads what the
+game already shows them and reports it to the API, so anyone can build Discord bots and sites that
+show a player's balance, playtime, shards, kills, deaths and so on. It is **separate from the
+Yazanaki Empire mod**: no Empire sign-in, no Yazanaki code. It lives in `mod/` of this repo.
 
-> **Not verified.** The exact DonutSMP chat wording, GUI layout and its rules on client mods were
-> not checked when this was written. Every pattern below is a placeholder to be captured from the
-> real server, and the mod must not ship until DonutSMP's rules on client mods are checked.
+> **Not verified.** DonutSMP's scoreboard/chat wording and its rules on client mods were not
+> checked, and the mod has not been compiled or run. Every pattern below is a placeholder to
+> capture from the real server. Do not publish before reading DonutSMP's rules on mods.
 
-## Principles
+## How it works (the "network web")
 
-- **Passive only.** The mod reads chat, the scoreboard and screens the player opens. It never sends
-  commands or clicks for the player. (The treasury payout runner in the Yazanaki stock spec is the
-  opposite and stays in the Yazanaki Client.)
-- **Opt-in.** First run asks for the API URL and a reporter key and shows what will be sent. A toggle per data type.
-- **Server-gated.** Active only when connected to DonutSMP (address list in config).
-- **Minimal data.** Sends only UUID, username, balance, and listing fields. Never chat, coordinates or tokens.
+Each player running the mod is a sensor for their own account. Data only flows while at least one
+mod user is on DonutSMP; a player nobody running the mod has seen has no data. That is inherent.
 
-## Balance check
+```
+mod (in game) ──HTTPS──> API (your host) ──> MariaDB
+                              ^
+              Discord bots, websites read it
+```
 
-Sources, best first (confirm which exist):
+## What it reports
 
-1. **Own balance on screen:** the sidebar scoreboard or a tab/action-bar line showing money.
-2. **Own balance after `/bal`:** when the player runs it themselves, parse the reply line.
-3. **Other players:** `/bal <name>` only if DonutSMP allows it; the mod never runs it itself.
-   Other players' balances otherwise come from other reporters, which is why coverage depends on how many people run the mod.
+The stat list is what KenzAI used from the official API (`stats` + `lookup` + leaderboards):
 
-Parsing: one regex per source, anchored, in a config file so a wording change is a config update.
-Amounts may use suffixes (`1.5K`, `2M`, `3B`); parse with exact decimal maths and send a plain
-decimal string (`money.js` shows the rules). Reject anything that does not match exactly, and
-ignore lines that look like player chat (a player must not be able to fake a balance line).
+| Stat | Likely in-game source (to confirm) |
+|---|---|
+| `money` | sidebar scoreboard; reply to `/bal` |
+| `shards` | sidebar scoreboard |
+| `kills`, `deaths` | sidebar scoreboard |
+| `playtime_ms` | sidebar scoreboard (text like `1d 2h`, converted to ms) |
+| `mobs_killed`, `broken_blocks`, `placed_blocks` | not on the sidebar; only if the player opens a stats screen or runs `/stats` themselves |
+| `rank` | tab list / name tag |
+| online roster | the client's tab list (`PlayerInfo` UUIDs and names of everyone online) |
 
-Send: batch up to 50 observations and `POST /v1/ingest/balance` at most every 30 s, only when the value changed or is older than 10 min.
-Identity: `mc.player.getUUID()` and the logged-in name.
+Rules the mod follows:
 
-## Auction house
+- **Passive.** Reads the scoreboard, tab list and chat the player already sees. It never sends commands or clicks.
+- **Own account only for stats.** The API only accepts a player's stats from that player's token.
+- **Roster for everyone.** The tab list gives who is online (names and UUIDs) with no extra reading.
+- **Opt-in and server-gated.** Active only on DonutSMP's addresses; an on/off toggle; shows what it sends.
+- **Minimal data.** UUID, username, stats, rank. Never chat, coordinates, IP or tokens.
+- **Anchored parsing.** Lines are parsed with per-version patterns in a config file; anything that
+  does not match exactly is ignored, and player chat is never parsed as a stats line.
 
-When the player opens the auction GUI, read the item stacks in the visible page: item id, count,
-seller and price from the item tooltip lines (placeholder patterns, captured per server version),
-and the time left. Send them to `POST /v1/ingest/auction` once per page view (de-duplicated for 60 s).
-Because listings are only seen while someone browses, the API treats them as live for 15 minutes.
+## Sign-in
 
-## Reliability
+On first run the mod calls `POST /v1/auth/start`, joins that `serverId` with Mojang's session service
+(`MinecraftSessionService.joinServer`, the call the game makes when joining a server), then
+`POST /v1/auth/verify`. The token is stored in the mod's config file (never logged) and refreshed on a 401.
 
-- Persistent outbox on disk so reports survive an API outage; retry with backoff.
-- HTTP on a worker thread, never the render thread. HTTPS only.
-- Key stored in the mod's config file; never logged.
+## Sending
+
+- Own stats: `POST /v1/ingest/player` when a value changed, at most every 30 s, and every 10 min regardless.
+- Roster: `POST /v1/ingest/online` every 60 s while on DonutSMP.
+- Reports queue on disk if the API is down; HTTP runs on a worker thread, HTTPS only.
+
+## Auction house (later)
+
+When the player opens the auction GUI the mod can report the listings on the visible page to
+`POST /v1/ingest/auction`. Placeholder tooltip patterns, same caveats. Not part of the first version.
+
+## Build
+
+Fabric, client only, Minecraft version(s) DonutSMP runs (the AFK profile uses 1.21.11). Gradle with
+Fabric Loom needs `maven.fabricmc.net`.
 
 ## Test order
 
-1. Capture real lines from DonutSMP into fixtures and unit-test the parsers.
-2. Balance reporting with one person, compare with the in-game number.
-3. Auction reporting for a few items, compare `price/:item` with the GUI.
-4. Open to more reporters.
+1. Capture real scoreboard and chat lines from DonutSMP into fixtures and unit-test the parsers.
+2. Sign in and report your own stats; compare `GET /v1/player/<you>` with the game.
+3. Roster: compare `GET /v1/online` with the tab list.
+4. Publish for others only after the rules check and an API host are in place.

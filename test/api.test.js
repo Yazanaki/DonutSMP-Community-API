@@ -138,3 +138,97 @@ test("yazanaki: stateless sum over a uuid list, and the official-style stats rou
     assert.deepEqual((await t.call("GET", "/v1/stats/Alex")).body, { status: 200, result: { money: "5.50" } });
   } finally { t.close(); }
 });
+
+test("players: partial stat reports merge, are served in the official shape, and rank on leaderboards", async () => {
+  const t = await boot();
+  try {
+    const now = t.now.t;
+    let r = await t.call("POST", "/v1/ingest/player", { players: [
+      { uuid: UUID_A, name: "Steve", rank: "Donut", stats: { money: "1500000.5", kills: 12, deaths: "3", playtime_ms: 3600000 }, observedAt: now },
+      { uuid: UUID_B, name: "Alex", stats: { kills: 40, shards: 7 } },
+      { uuid: UUID_B, name: "Alex" },                                   // no stats
+      { uuid: UUID_B, name: "Alex", stats: { kills: -1 } } ] }, KEY);
+    assert.equal(r.body.accepted, 2);
+    assert.deepEqual(r.body.rejected.map((x) => x.error), ["no stats", "bad kills"]);
+
+    // A later report with only shards must not erase kills.
+    await t.call("POST", "/v1/ingest/player", { players: [{ uuid: UUID_A, name: "Steve", stats: { shards: 99 } }] }, KEY);
+    // An older report changes nothing.
+    await t.call("POST", "/v1/ingest/player", { players: [{ uuid: UUID_A, name: "Steve", stats: { kills: 1 }, observedAt: now - 60000 }] }, KEY);
+
+    const p = (await t.call("GET", "/v1/player/steve")).body;
+    assert.deepEqual(p.stats, { money: "1500000.50", shards: "99", kills: "12", deaths: "3", playtime_ms: "3600000" });
+    assert.equal(p.rank, "Donut");
+    assert.equal(p.online, false);
+
+    assert.deepEqual((await t.call("GET", "/v1/stats/Steve")).body.result,
+      { money: "1500000.50", shards: "99", kills: "12", deaths: "3", playtime: "3600000" });
+
+    const lb = (await t.call("GET", "/v1/leaderboards/kills/1")).body.result;
+    assert.deepEqual(lb.map((x) => [x.username, x.value]), [["Alex", "40"], ["Steve", "12"]]);
+    assert.equal((await t.call("GET", "/v1/leaderboards/money/1")).body.result.length, 1);
+    assert.equal((await t.call("GET", "/v1/leaderboards/hugs/1")).status, 400);
+  } finally { t.close(); }
+});
+
+test("online roster: players show as online until the TTL passes", async () => {
+  const t = await boot();
+  try {
+    await t.call("POST", "/v1/ingest/player", { players: [{ uuid: UUID_A, name: "Steve", rank: "Donut", stats: { kills: 1 } }] }, KEY);
+    assert.equal((await t.call("POST", "/v1/ingest/online", { players: [{ uuid: UUID_A, name: "Steve" }, { uuid: "x", name: "bad" }] })).status, 401);
+    const r = await t.call("POST", "/v1/ingest/online", { players: [{ uuid: UUID_A, name: "Steve" }, { uuid: "x", name: "bad" }] }, KEY);
+    assert.deepEqual(r.body, { accepted: 1, rejected: 1 });
+    assert.equal((await t.call("GET", "/v1/player/Steve")).body.online, true);
+    assert.deepEqual((await t.call("GET", "/v1/lookup/Steve")).body.result, { username: "Steve", uuid: UUID_A, rank: "Donut", location: "DonutSMP" });
+    assert.equal((await t.call("GET", "/v1/online")).body.count, 1);
+    t.now.t += 3 * 60_000;
+    assert.equal((await t.call("GET", "/v1/player/Steve")).body.online, false);
+    assert.equal((await t.call("GET", "/v1/online")).body.count, 0);
+    assert.equal((await t.call("GET", "/v1/lookup/Steve")).body.result.location, undefined);
+  } finally { t.close(); }
+});
+
+test("sign-in: a Minecraft account proves itself to Mojang, gets a token, and may only report itself", async () => {
+  const config = load({ TOKEN_SECRET: "secret-secret", REPORTER_KEYS: "alice:s3cret" });
+  const joined = new Set();
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    const ok = joined.has(`${u.searchParams.get("username")}|${u.searchParams.get("serverId")}`);
+    return ok ? { status: 200, json: async () => ({ id: UUID_A, name: "Steve" }) } : { status: 204, json: async () => ({}) };
+  };
+  const store = new MemoryStore();
+  const app = createApp({ store, config, clock: () => 1_000_000_000_000, fetchImpl });
+  const server = await new Promise((r) => { const s = http.createServer(app).listen(0, () => r(s)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, path, body, key) => {
+    const res = await fetch(base + path, { method, headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    const { serverId } = (await call("POST", "/v1/auth/start")).body;
+    // Mojang has not seen Steve join yet.
+    let r = await call("POST", "/v1/auth/verify", { serverId, name: "Steve" });
+    assert.equal(r.status, 401);
+    // A serverId is one try only.
+    assert.equal((await call("POST", "/v1/auth/verify", { serverId, name: "Steve" })).status, 400);
+
+    const id2 = (await call("POST", "/v1/auth/start")).body.serverId;
+    joined.add(`Steve|${id2}`);
+    r = await call("POST", "/v1/auth/verify", { serverId: id2, name: "Steve" });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.uuid, UUID_A);
+    const token = r.body.token;
+
+    r = await call("POST", "/v1/ingest/player", { players: [
+      { uuid: UUID_A, name: "Steve", stats: { kills: 5 } },
+      { uuid: UUID_B.replace(/-/g, ""), name: "Alex", stats: { kills: 999 } } ] }, token);
+    assert.equal(r.body.accepted, 1);
+    assert.match(r.body.rejected[0].error, /own stats/);
+    assert.equal((await call("GET", "/v1/player/Alex")).status, 404);
+
+    assert.equal((await call("POST", "/v1/ingest/player", { players: [{ uuid: UUID_A, name: "Steve", stats: { kills: 5 } }] }, token.slice(0, -1) + (token.endsWith("0") ? "1" : "0"))).status, 401);
+    // A trusted reporter key can still report other people.
+    r = await call("POST", "/v1/ingest/player", { players: [{ uuid: UUID_B.replace(/-/g, ""), name: "Alex", stats: { kills: 7 } }] }, "alice:s3cret");
+    assert.equal(r.body.accepted, 1);
+  } finally { server.close(); }
+});

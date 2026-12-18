@@ -41,6 +41,55 @@ function balanceObservation(o, now) {
   return { value: { uuid: id, name: nm, cents, observedAt: Math.floor(observedAt) } };
 }
 
+// Whole-number stats the mod can read; all non-negative. playtime is in milliseconds like the official API.
+const INT_STATS = ["shards", "kills", "deaths", "mobs_killed", "broken_blocks", "placed_blocks", "playtime_ms"];
+const RANK_RE = /^[A-Za-z0-9_ +-]{1,32}$/;
+
+/** A player's stats from a reporter; every stat is optional but at least one must be present. */
+function playerObservation(o, now) {
+  if (!o || typeof o !== "object") return { error: "not an object" };
+  const id = uuid(o.uuid);
+  const nm = name(o.name);
+  if (!id) return { error: "bad uuid" };
+  if (!nm) return { error: "bad name" };
+  const stats = {};
+  const src = o.stats && typeof o.stats === "object" ? o.stats : {};
+  if (src.money !== undefined) {
+    const cents = money.parse(src.money);
+    if (cents === null) return { error: "bad money" };
+    stats.money = cents;
+  }
+  for (const k of INT_STATS) {
+    if (src[k] === undefined) continue;
+    const v = typeof src[k] === "string" && /^\d{1,18}$/.test(src[k]) ? BigInt(src[k])
+      : Number.isSafeInteger(src[k]) && src[k] >= 0 ? BigInt(src[k]) : null;
+    if (v === null) return { error: `bad ${k}` };
+    stats[k] = v;
+  }
+  let rank = null;
+  if (o.rank !== undefined && o.rank !== null) {
+    if (typeof o.rank !== "string" || !RANK_RE.test(o.rank)) return { error: "bad rank" };
+    rank = o.rank;
+  }
+  if (!Object.keys(stats).length && rank === null) return { error: "no stats" };
+  let observedAt = now;
+  if (o.observedAt !== undefined) {
+    observedAt = Number(o.observedAt);
+    if (!Number.isFinite(observedAt) || observedAt > now + 60_000 || observedAt < now - 7 * 86_400_000) {
+      return { error: "bad observedAt" };
+    }
+  }
+  return { value: { uuid: id, name: nm, rank, stats, observedAt: Math.floor(observedAt) } };
+}
+
+/** One entry of the online roster (the tab list). */
+function rosterEntry(o) {
+  if (!o || typeof o !== "object") return null;
+  const id = uuid(o.uuid);
+  const nm = name(o.name);
+  return id && nm ? { uuid: id, name: nm } : null;
+}
+
 function listing(o) {
   if (!o || typeof o !== "object") return { error: "not an object" };
   const it = item(o.item);
@@ -69,4 +118,4 @@ function listing(o) {
   };
 }
 
-module.exports = { uuid, name, item, balanceObservation, listing };
+module.exports = { uuid, name, item, balanceObservation, playerObservation, rosterEntry, listing, INT_STATS };

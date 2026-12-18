@@ -4,10 +4,14 @@ const express = require("express");
 const money = require("./money");
 const V = require("./validate");
 const agg = require("./aggregate");
-const { identify, requireRole, readAccess, rateLimit } = require("./auth");
+const crypto = require("crypto");
+const { INT_STATS } = V;
+const { issueToken, identify, requireRole, readAccess, rateLimit } = require("./auth");
 
 const MAX_BALANCES = 50;
 const MAX_LISTINGS = 200;
+const MAX_ROSTER = 500;
+const PAGE_SIZE = 50;
 
 const balanceJson = (b, now, staleMs) => ({
   uuid: b.uuid,
@@ -31,52 +35,173 @@ const listingJson = (l) => ({
  * createApp builds the API. `extend(app, ctx)` lets a variant (src/variants/*.js) add routes
  * without copying this file.
  */
-function createApp({ store, config, extend, clock = Date.now }) {
+function createApp({ store, config, extend, clock = Date.now, fetchImpl = fetch }) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
+  app.use((req, res, next) => { req.now = clock(); next(); });
   app.use(express.json({ limit: "256kb" }));
 
   const readLimit = rateLimit({ windowMs: 60_000, max: 120, keyOf: (r) => `r:${(identify(r, config) || {}).id || r.ip}` });
   const writeLimit = rateLimit({ windowMs: 60_000, max: 60, keyOf: (r) => `w:${(r.who && r.who.id) || r.ip}` });
   const ctx = { store, config, clock, readLimit, writeLimit };
   const read = [readLimit, readAccess(config)];
-  const report = [requireRole(config, "reporter", "admin"), writeLimit];
+  const report = [requireRole(config, "reporter", "admin", "player"), writeLimit];
+  // A player token may only report about its own account; reporter/admin keys may report anyone.
+  const mayReport = (who, uuid) => who.role !== "player" || who.uuid === uuid;
 
   app.get("/health", (req, res) => res.json({ ok: true, time: clock() }));
 
-  // ── Balances ────────────────────────────────────────────────────────────
+  // ── Sign-in with a Minecraft account (anyone running the mod) ────────────
+  // 1. start: we hand out a one-time serverId.  2. the mod tells Mojang it is joining that serverId
+  // (the same call the game makes when joining a server).  3. verify: we ask Mojang "did NAME join
+  // serverId?"; if yes, the mod gets a token for that UUID. No password or Minecraft token reaches us.
+  const pending = new Map(); // serverId -> expiry
+  const authLimit = rateLimit({ windowMs: 60_000, max: 10, keyOf: (r) => `a:${r.ip}` });
+
+  app.post("/v1/auth/start", authLimit, (req, res) => {
+    if (!config.tokenSecret) return res.status(503).json({ error: "open sign-up is not enabled on this API" });
+    const now = clock();
+    for (const [id, exp] of pending) if (exp < now) pending.delete(id);
+    if (pending.size > 5000) return res.status(503).json({ error: "busy" });
+    const serverId = crypto.randomBytes(16).toString("hex");
+    pending.set(serverId, now + 5 * 60_000);
+    res.json({ serverId });
+  });
+
+  app.post("/v1/auth/verify", authLimit, async (req, res, next) => {
+    try {
+      if (!config.tokenSecret) return res.status(503).json({ error: "open sign-up is not enabled on this API" });
+      const { serverId, name } = req.body || {};
+      const nm = V.name(name);
+      if (typeof serverId !== "string" || !pending.has(serverId) || !nm) return res.status(400).json({ error: "bad request" });
+      const exp = pending.get(serverId);
+      pending.delete(serverId);                                  // one try per serverId
+      if (exp < clock()) return res.status(400).json({ error: "expired, start again" });
+      const url = `https://sessionserver.mojang.com/session/minecraft/hasJoined?username=${encodeURIComponent(nm)}&serverId=${serverId}`;
+      const r = await fetchImpl(url, { signal: AbortSignal.timeout(8000) });
+      if (r.status !== 200) return res.status(401).json({ error: "Mojang did not confirm this account" });
+      const j = await r.json();
+      const uuid = V.uuid(j && j.id);
+      if (!uuid || !j.name) return res.status(401).json({ error: "Mojang did not confirm this account" });
+      res.json({ token: issueToken(config, uuid, clock()), uuid, name: j.name });
+    } catch (e) { next(e); }
+  });
+
+  // ── Players: stats, balance, online ─────────────────────────────────────
+  const isStale = (p, now) => now - p.observedAt > config.staleMs;
+  const statsJson = (p) => {
+    const out = {};
+    if (p.cents !== null) out.money = money.format(p.cents);
+    for (const k of INT_STATS) if (p.stats[k] !== undefined) out[k] = p.stats[k].toString();
+    return out;
+  };
+  const findPlayer = async (key) => {
+    const id = V.uuid(key);
+    const nm = id ? null : V.name(key);
+    if (!id && !nm) return { bad: true };
+    return { player: id ? await store.getPlayer(id) : await store.getPlayerByName(nm) };
+  };
+  const onlineAt = async (uuid, now) => {
+    const t = await store.onlineSeenAt(uuid);
+    return t !== null && now - t <= config.onlineTtlMs ? t : null;
+  };
+
+  // The whole picture of one player.
+  app.get("/v1/player/:player", ...read, async (req, res, next) => {
+    try {
+      const { bad, player: p } = await findPlayer(req.params.player);
+      if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
+      if (!p) return res.status(404).json({ error: "nothing reported for this player yet" });
+      const now = clock();
+      const seen = await onlineAt(p.uuid, now);
+      res.json({ uuid: p.uuid, name: p.name, rank: p.rank, online: seen !== null, onlineSeenAt: seen,
+        stats: statsJson(p), observedAt: p.observedAt, stale: isStale(p, now) });
+    } catch (e) { next(e); }
+  });
+
+  app.get("/v1/online", ...read, async (req, res, next) => {
+    try {
+      const list = await store.listOnline(clock(), config.onlineTtlMs);
+      res.json({ count: list.length, players: list.map((o) => ({ uuid: o.uuid, name: o.name, seenAt: o.seenAt })) });
+    } catch (e) { next(e); }
+  });
+
+  // Balance routes (kept simple for bots that only want money).
   app.get("/v1/balance/top", ...read, async (req, res, next) => {
     try {
       const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 100);
       const now = clock();
-      res.json({ players: (await store.topBalances(limit)).map((b) => balanceJson(b, now, config.staleMs)) });
+      const rows = await store.leaderboard("money", 0, limit);
+      res.json({ players: rows.map(({ player }) => balanceJson(player, now, config.staleMs)) });
     } catch (e) { next(e); }
   });
 
   app.get("/v1/balance/:player", ...read, async (req, res, next) => {
     try {
-      const id = V.uuid(req.params.player);
-      const nm = id ? null : V.name(req.params.player);
-      if (!id && !nm) return res.status(400).json({ error: "player must be a uuid or a username" });
-      const b = id ? await store.getBalance(id) : await store.getBalanceByName(nm);
-      if (!b) return res.status(404).json({ error: "no balance reported for this player yet" });
-      res.json(balanceJson(b, clock(), config.staleMs));
+      const { bad, player: p } = await findPlayer(req.params.player);
+      if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
+      if (!p || p.cents === null) return res.status(404).json({ error: "no balance reported for this player yet" });
+      res.json(balanceJson(p, clock(), config.staleMs));
     } catch (e) { next(e); }
   });
 
-  // Same shape as the official API's /v1/stats/{user}, so KenzAI's existing client can point at
-  // this API. Only `money` is known; the rest of the official stats are not reported by the mod.
+  // Official-API-shaped routes, so existing code (KenzAI's DonutSMP client) can point here.
+  // Values are strings like the official API's. Only what reporters have seen is present.
   app.get("/v1/stats/:player", ...read, async (req, res, next) => {
     try {
-      const nm = V.name(req.params.player);
-      if (!nm) return res.status(400).json({ status: 400, message: "bad username" });
-      const b = await store.getBalanceByName(nm);
-      if (!b) return res.status(404).json({ status: 404, message: "no balance reported for this player yet" });
-      res.json({ status: 200, result: { money: money.format(b.cents) } });
+      const { bad, player: p } = await findPlayer(req.params.player);
+      if (bad) return res.status(400).json({ status: 400, message: "bad username" });
+      if (!p) return res.status(404).json({ status: 404, message: "nothing reported for this player yet" });
+      const { playtime_ms: ms, ...rest } = statsJson(p);
+      res.json({ status: 200, result: { ...rest, ...(ms !== undefined ? { playtime: ms } : {}) } });
     } catch (e) { next(e); }
   });
 
+  app.get("/v1/lookup/:player", ...read, async (req, res, next) => {
+    try {
+      const { bad, player: p } = await findPlayer(req.params.player);
+      if (bad) return res.status(400).json({ status: 400, message: "bad username" });
+      if (!p) return res.status(404).json({ status: 404, message: "nothing reported for this player yet" });
+      const seen = await onlineAt(p.uuid, clock());
+      res.json({ status: 200, result: { username: p.name, uuid: p.uuid, ...(p.rank ? { rank: p.rank } : {}),
+        ...(seen !== null ? { location: "DonutSMP" } : {}) } });
+    } catch (e) { next(e); }
+  });
+
+  app.get("/v1/leaderboards/:type/:page", ...read, async (req, res, next) => {
+    try {
+      const type = req.params.type === "playtime" ? "playtime_ms" : req.params.type;
+      if (type !== "money" && !INT_STATS.includes(type)) return res.status(400).json({ status: 400, message: "unknown leaderboard" });
+      const page = Math.max(parseInt(req.params.page, 10) || 1, 1);
+      const rows = await store.leaderboard(type, (page - 1) * PAGE_SIZE, PAGE_SIZE);
+      res.json({ status: 200, result: rows.map(({ player, value }) => ({
+        username: player.name, uuid: player.uuid, value: type === "money" ? money.format(value) : value.toString() })) });
+    } catch (e) { next(e); }
+  });
+
+  // Reporters send what their client saw. Stats are optional per player; only the ones sent change.
+  app.post("/v1/ingest/player", ...report, async (req, res, next) => {
+    try {
+      const list = req.body && req.body.players;
+      if (!Array.isArray(list) || list.length === 0 || list.length > MAX_BALANCES) {
+        return res.status(400).json({ error: `players must be 1-${MAX_BALANCES} items` });
+      }
+      const now = clock();
+      let accepted = 0;
+      const rejected = [];
+      for (let i = 0; i < list.length; i++) {
+        const r = V.playerObservation(list[i], now);
+        if (r.error) { rejected.push({ index: i, error: r.error }); continue; }
+        if (!mayReport(req.who, r.value.uuid)) { rejected.push({ index: i, error: "players may only report their own stats" }); continue; }
+        await store.upsertPlayer(r.value, req.who.id);
+        accepted++;
+      }
+      res.json({ accepted, rejected });
+    } catch (e) { next(e); }
+  });
+
+  // Money only: the same as /v1/ingest/player with just stats.money.
   app.post("/v1/ingest/balance", ...report, async (req, res, next) => {
     try {
       const list = req.body && req.body.observations;
@@ -87,12 +212,27 @@ function createApp({ store, config, extend, clock = Date.now }) {
       let accepted = 0;
       const rejected = [];
       for (let i = 0; i < list.length; i++) {
-        const r = V.balanceObservation(list[i], now);
+        const o = list[i] || {};
+        const r = V.playerObservation({ uuid: o.uuid, name: o.name, stats: { money: o.balance }, observedAt: o.observedAt }, now);
         if (r.error) { rejected.push({ index: i, error: r.error }); continue; }
-        await store.upsertBalance(r.value, req.who.id);
+        if (!mayReport(req.who, r.value.uuid)) { rejected.push({ index: i, error: "players may only report their own stats" }); continue; }
+        await store.upsertPlayer(r.value, req.who.id);
         accepted++;
       }
       res.json({ accepted, rejected });
+    } catch (e) { next(e); }
+  });
+
+  // Who is on the server right now, from a reporter's tab list. Each report refreshes those players.
+  app.post("/v1/ingest/online", ...report, async (req, res, next) => {
+    try {
+      const list = req.body && req.body.players;
+      if (!Array.isArray(list) || list.length > MAX_ROSTER) {
+        return res.status(400).json({ error: `players must be an array of at most ${MAX_ROSTER}` });
+      }
+      const roster = list.map(V.rosterEntry).filter(Boolean);
+      await store.touchOnline(roster, clock());
+      res.json({ accepted: roster.length, rejected: list.length - roster.length });
     } catch (e) { next(e); }
   });
 

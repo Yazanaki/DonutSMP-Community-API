@@ -10,10 +10,30 @@ function bearer(req) {
   return h.startsWith("Bearer ") ? h.slice(7).trim() : "";
 }
 
+const TOKEN_DAYS = 30;
+
+function sign(config, body) {
+  return crypto.createHmac("sha256", config.tokenSecret).update(body).digest("hex");
+}
+
+/** A player token proves "this client owns this Minecraft account" (see /v1/auth). Stateless, signed. */
+function issueToken(config, uuid, now) {
+  const body = `p1.${uuid}.${now + TOKEN_DAYS * 86_400_000}`;
+  return `${body}.${sign(config, body)}`;
+}
+
+function readPlayerToken(config, token, now) {
+  if (!config.tokenSecret) return null;
+  const m = /^(p1\.([0-9a-f]{32})\.(\d{10,15}))\.([0-9a-f]{64})$/.exec(token);
+  if (!m || !same(m[4], sign(config, m[1])) || Number(m[3]) < now) return null;
+  return { role: "player", id: m[2], uuid: m[2] };
+}
+
 /** Reporter keys look like "<id>:<secret>" in the header, matching REPORTER_KEYS. */
-function identify(req, config) {
+function identify(req, config, now = req.now ?? Date.now()) {
   const token = bearer(req);
   if (!token) return null;
+  if (token.startsWith("p1.")) return readPlayerToken(config, token, now);
   if (config.adminKey && same(token, config.adminKey)) return { role: "admin", id: "admin" };
   const i = token.indexOf(":");
   if (i > 0) {
@@ -67,4 +87,4 @@ function rateLimit({ windowMs, max, keyOf }) {
   };
 }
 
-module.exports = { identify, requireRole, readAccess, rateLimit };
+module.exports = { issueToken, identify, requireRole, readAccess, rateLimit };

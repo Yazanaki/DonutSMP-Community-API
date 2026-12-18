@@ -24,9 +24,11 @@ function load(env = process.env) {
         }
       : null,
     reporters,                                   // id -> secret
+    tokenSecret: env.TOKEN_SECRET || "",   // signs player tokens; empty turns open sign-up off
     adminKey: env.ADMIN_KEY || "",
     publicRead: (env.PUBLIC_READ || "true") !== "false",
     staleMs: parseInt(env.STALE_MS || "86400000", 10),
+    onlineTtlMs: parseInt(env.ONLINE_TTL_MS || "120000", 10),
     listingTtlMs: parseInt(env.LISTING_TTL_MS || "900000", 10),
   };
 }

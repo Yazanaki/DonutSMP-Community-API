@@ -1,19 +1,44 @@
 # API reference
 
 All bodies are JSON. Money is a decimal string with two places (`"1234.50"`), never a float.
-Writes need `Authorization: Bearer <id>:<secret>` (a reporter key from `REPORTER_KEYS`) or the admin key.
+Writes need `Authorization: Bearer <token>`: a player token (below), a reporter key `<id>:<secret>` from `REPORTER_KEYS`, or the admin key.
 Reads are open unless `PUBLIC_READ=false`. Limits: 120 reads/min, 60 writes/min per key or IP.
 
-## Balances
+## Who can write
+
+Anyone running the mod. The mod signs in with the player's Minecraft account (below) and gets a token.
+A player token can report **only its own account's stats**. Fixed reporter keys (`REPORTER_KEYS`) and the
+admin key can report anyone; the maintainer uses them for trusted tools.
+
+### Sign in
 
 | Route | Notes |
 |---|---|
-| `GET /v1/balance/:player` | `:player` is a UUID (dashes optional) or a username. 404 until a reporter has seen them. |
-| `GET /v1/balance/top?limit=10` | Richest players we know of (max 100). |
-| `GET /v1/stats/:player` | Same shape as the official API: `{ status, result: { money } }`. Only `money` is filled in. |
-| `POST /v1/ingest/balance` | Reporter. `{ "observations": [{ "uuid", "name", "balance", "observedAt"? }] }`, 1-50 items. `observedAt` is ms epoch, default now; an older observation never replaces a newer one. |
+| `POST /v1/auth/start` | `{ serverId }`, valid 5 min. The mod tells Mojang it is joining that `serverId` (the call the game itself makes when joining a server). |
+| `POST /v1/auth/verify` | `{ serverId, name }`. The API asks Mojang whether `name` joined `serverId`; if so it returns `{ token, uuid, name }`. The token lasts 30 days; send it as `Authorization: Bearer <token>`. No password or Minecraft access token ever reaches the API. Needs `TOKEN_SECRET`. |
 
-Response shape: `{ uuid, name, balance, observedAt, stale }`. Ingest returns `{ accepted, rejected: [{index, error}] }`.
+## Players
+
+Stats the mod can report: `money`, `shards`, `kills`, `deaths`, `mobs_killed`, `broken_blocks`,
+`placed_blocks`, `playtime_ms` (the same set KenzAI read from the official API), plus `rank`.
+Money is a decimal string; the others are whole numbers (number or string).
+
+| Route | Notes |
+|---|---|
+| `GET /v1/player/:player` | UUID (dashes optional) or username. `{ uuid, name, rank, online, onlineSeenAt, stats, observedAt, stale }`. 404 until someone has reported them. |
+| `GET /v1/online` | Players seen in a reporter's tab list in the last 2 minutes. |
+| `GET /v1/balance/:player`, `GET /v1/balance/top?limit=` | Money only. |
+| `GET /v1/stats/:player` | Official-API shape: `{ status, result: { money, kills, deaths, shards, playtime (ms), ... } }`, values as strings. Only stats someone reported are present. |
+| `GET /v1/lookup/:player` | Official-API shape: `{ status, result: { username, uuid, rank?, location? } }`. `location` is `"DonutSMP"` while online. |
+| `GET /v1/leaderboards/:type/:page` | `type`: `money`, `kills`, `deaths`, `shards`, `playtime`, `mobs_killed`, `broken_blocks`, `placed_blocks`. 50 per page. `{ status, result: [{ username, uuid, value }] }`. |
+| `POST /v1/ingest/player` | `{ "players": [{ "uuid", "name", "rank"?, "stats": { ... }, "observedAt"? }] }`, 1-50. Only the stats sent change; an older `observedAt` never overwrites newer data. |
+| `POST /v1/ingest/online` | `{ "players": [{ "uuid", "name" }] }`, up to 500. The tab list; refreshes those players' online status. |
+| `POST /v1/ingest/balance` | Older money-only form of ingest/player: `{ "observations": [{ uuid, name, balance }] }`. |
+
+Ingest returns `{ accepted, rejected: [{ index, error }] }`.
+
+**Coverage.** There is no server-side source: the API only knows players who run the mod (their own
+stats) plus who appeared in someone's tab list. A player who never ran the mod has no stats.
 
 ## Auction house
 

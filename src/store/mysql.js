@@ -2,12 +2,13 @@
 
 const crypto = require("crypto");
 const mysql = require("mysql2/promise");
+const { INT_STATS } = require("../validate");
 
 /** MariaDB/MySQL store. Same interface as store/memory.js. Amounts are BIGINT cents. */
 class MysqlStore {
   constructor(cfg) {
     const p = cfg.prefix || "";
-    this.t = { bal: `${p}balances`, lst: `${p}auction_listings`, mem: `${p}members` };
+    this.t = { pl: `${p}players`, on: `${p}online`, lst: `${p}auction_listings`, mem: `${p}members` };
     this.pool = mysql.createPool({
       host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, database: cfg.database,
       connectionLimit: 8, supportBigNumbers: true, bigNumberStrings: true,
@@ -15,14 +16,22 @@ class MysqlStore {
   }
 
   async init() {
-    const { bal, lst, mem } = this.t;
-    await this.pool.query(`CREATE TABLE IF NOT EXISTS \`${bal}\` (
+    const { pl, on, lst, mem } = this.t;
+    await this.pool.query(`CREATE TABLE IF NOT EXISTS \`${pl}\` (
       uuid CHAR(32) PRIMARY KEY,
       name VARCHAR(17) NOT NULL,
-      cents BIGINT UNSIGNED NOT NULL,
+      \`rank\` VARCHAR(32) NULL,
+      money_cents BIGINT UNSIGNED NULL,
+      ${INT_STATS.map((k) => `${k} BIGINT UNSIGNED NULL`).join(",\n      ")},
       reporter VARCHAR(64) NOT NULL,
       observed_at BIGINT NOT NULL,
-      INDEX (name), INDEX (cents)
+      INDEX (name), INDEX (money_cents)
+    )`);
+    await this.pool.query(`CREATE TABLE IF NOT EXISTS \`${on}\` (
+      uuid CHAR(32) PRIMARY KEY,
+      name VARCHAR(17) NOT NULL,
+      seen_at BIGINT NOT NULL,
+      INDEX (seen_at)
     )`);
     await this.pool.query(`CREATE TABLE IF NOT EXISTS \`${lst}\` (
       id CHAR(40) PRIMARY KEY,
@@ -46,45 +55,78 @@ class MysqlStore {
 
   async close() { await this.pool.end(); }
 
-  _bal(r) {
-    return r && { uuid: r.uuid, name: r.name, cents: BigInt(r.cents), observedAt: Number(r.observed_at), reporter: r.reporter };
+  _player(r) {
+    if (!r) return null;
+    const big = (v) => (v === null || v === undefined ? undefined : BigInt(v));
+    const stats = {};
+    for (const k of INT_STATS) if (r[k] !== null && r[k] !== undefined) stats[k] = BigInt(r[k]);
+    return {
+      uuid: r.uuid, name: r.name, rank: r.rank, cents: r.money_cents === null ? null : big(r.money_cents),
+      stats, observedAt: Number(r.observed_at), reporter: r.reporter,
+    };
   }
 
-  async upsertBalance(o, reporter) {
-    // observed_at is assigned last: MySQL/MariaDB evaluate assignments left to right,
-    // so the other columns still compare against the old observed_at.
+  async upsertPlayer(o, reporter) {
+    // A column only changes when this observation is at least as new as the stored one and carries
+    // the value; observed_at is assigned last so the other columns still compare against the old one.
+    const cols = ["money_cents", ...INT_STATS];
+    const vals = { money_cents: o.stats.money, ...o.stats };
+    const fresh = "VALUES(observed_at) >= observed_at";
+    const sets = cols.map((c) => `${c} = IF(${fresh}, COALESCE(VALUES(${c}), ${c}), ${c})`);
     const [res] = await this.pool.query(
-      `INSERT INTO \`${this.t.bal}\` (uuid, name, cents, reporter, observed_at) VALUES (?,?,?,?,?)
+      `INSERT INTO \`${this.t.pl}\` (uuid, name, \`rank\`, ${cols.join(", ")}, reporter, observed_at)
+       VALUES (?, ?, ?, ${cols.map(() => "?").join(", ")}, ?, ?)
        ON DUPLICATE KEY UPDATE
-         name = IF(VALUES(observed_at) >= observed_at, VALUES(name), name),
-         cents = IF(VALUES(observed_at) >= observed_at, VALUES(cents), cents),
-         reporter = IF(VALUES(observed_at) >= observed_at, VALUES(reporter), reporter),
+         name = IF(${fresh}, VALUES(name), name),
+         \`rank\` = IF(${fresh}, COALESCE(VALUES(\`rank\`), \`rank\`), \`rank\`),
+         ${sets.join(",\n         ")},
+         reporter = IF(${fresh}, VALUES(reporter), reporter),
          observed_at = GREATEST(observed_at, VALUES(observed_at))`,
-      [o.uuid, o.name, o.cents.toString(), reporter, o.observedAt]
+      [o.uuid, o.name, o.rank, ...cols.map((c) => (vals[c] === undefined ? null : vals[c].toString())), reporter, o.observedAt]
     );
     return res.affectedRows > 0;
   }
 
-  async getBalance(uuid) {
-    const [rows] = await this.pool.query(`SELECT * FROM \`${this.t.bal}\` WHERE uuid = ?`, [uuid]);
-    return this._bal(rows[0]);
+  async getPlayer(uuid) {
+    const [rows] = await this.pool.query(`SELECT * FROM \`${this.t.pl}\` WHERE uuid = ?`, [uuid]);
+    return this._player(rows[0]);
   }
 
-  async getBalanceByName(name) {
+  async getPlayerByName(name) {
     const [rows] = await this.pool.query(
-      `SELECT * FROM \`${this.t.bal}\` WHERE name = ? ORDER BY observed_at DESC LIMIT 1`, [name]);
-    return this._bal(rows[0]);
+      `SELECT * FROM \`${this.t.pl}\` WHERE name = ? ORDER BY observed_at DESC LIMIT 1`, [name]);
+    return this._player(rows[0]);
   }
 
   async getBalances(uuids) {
     if (!uuids.length) return [];
-    const [rows] = await this.pool.query(`SELECT * FROM \`${this.t.bal}\` WHERE uuid IN (?)`, [uuids]);
-    return rows.map((r) => this._bal(r));
+    const [rows] = await this.pool.query(
+      `SELECT * FROM \`${this.t.pl}\` WHERE uuid IN (?) AND money_cents IS NOT NULL`, [uuids]);
+    return rows.map((r) => this._player(r));
   }
 
-  async topBalances(limit) {
-    const [rows] = await this.pool.query(`SELECT * FROM \`${this.t.bal}\` ORDER BY cents DESC LIMIT ?`, [limit]);
-    return rows.map((r) => this._bal(r));
+  async leaderboard(key, offset, limit) {
+    const col = key === "money" ? "money_cents" : INT_STATS.includes(key) ? key : null;
+    if (!col) return [];
+    const [rows] = await this.pool.query(
+      `SELECT * FROM \`${this.t.pl}\` WHERE ${col} IS NOT NULL ORDER BY ${col} DESC LIMIT ? OFFSET ?`, [limit, offset]);
+    return rows.map((r) => ({ player: this._player(r), value: BigInt(r[col]) }));
+  }
+
+  async touchOnline(roster, now) {
+    for (const r of roster) {
+      await this.pool.query(
+        `INSERT INTO \`${this.t.on}\` (uuid, name, seen_at) VALUES (?,?,?)
+         ON DUPLICATE KEY UPDATE name = VALUES(name), seen_at = VALUES(seen_at)`, [r.uuid, r.name, now]);
+    }
+  }
+  async onlineSeenAt(uuid) {
+    const [rows] = await this.pool.query(`SELECT seen_at FROM \`${this.t.on}\` WHERE uuid = ?`, [uuid]);
+    return rows[0] ? Number(rows[0].seen_at) : null;
+  }
+  async listOnline(now, ttl) {
+    const [rows] = await this.pool.query(`SELECT uuid, name, seen_at FROM \`${this.t.on}\` WHERE seen_at >= ?`, [now - ttl]);
+    return rows.map((r) => ({ uuid: r.uuid, name: r.name, seenAt: Number(r.seen_at) }));
   }
 
   async upsertListings(listings, reporter, now) {
@@ -127,6 +169,7 @@ class MysqlStore {
 
   async prune(now, ttl) {
     await this.pool.query(`DELETE FROM \`${this.t.lst}\` WHERE last_seen < ?`, [now - ttl * 4]);
+    await this.pool.query(`DELETE FROM \`${this.t.on}\` WHERE seen_at < ?`, [now - ttl * 4]);
   }
 
   async setMembers(members) {
