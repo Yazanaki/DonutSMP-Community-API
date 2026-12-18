@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "donutapi",
+  "version": "${version}",
+  "name": "DonutSMP Community API",
+  "description": "Reports your own DonutSMP stats and who is online to the public DonutSMP Community API.",
+  "authors": ["DonutSMP Community API contributors"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "client": ["com.donutapi.DonutApiMod"] },
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "~1.21.11", "fabric-api": "*" }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "donutsmp-community-api",
+  "version": "0.1.0",
+  "description": "Community-run API for DonutSMP data (balances, auction prices) reported by players' mods.",
+  "main": "src/index.js",
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "mysql2": "^3.11.5"
+  }
+}
