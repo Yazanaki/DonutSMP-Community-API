@@ -86,7 +86,7 @@ Build it yourself: [mod/README.md](mod/README.md).
 You need Node 18+ and, for real use, a MariaDB or MySQL database. Without `DB_HOST` it runs in memory, which loses data on restart and is for trying it out.
 
 ```bash
-cp .env.example .env     # set TOKEN_SECRET (any long random string) and DB_*
+cp .env.example .env     # set TOKEN_SECRET (any long random string) and DB_*; the app reads this file
 npm install
 npm start
 npm test
