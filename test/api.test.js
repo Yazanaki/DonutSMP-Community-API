@@ -172,11 +172,11 @@ test("events: stored unconfirmed, deduplicated, own-account rule, balance check,
     assert.equal((await t.call("POST", "/v1/ingest/event", ev({}), third)).status, 403);
     assert.equal((await t.call("POST", "/v1/ingest/event", ev({ source: "feed", amount: "77" }), third)).status, 200);   // a follower may report the feed
     const sender = issueToken(t.config, A, T0);
-    let r = await t.call("POST", "/v1/ingest/event", ev({ amount: "$100", tax: "5", observedAt: T0 + 2000 }), sender);
+    let r = await t.call("POST", "/v1/ingest/event", ev({ amount: "$100", tax: "5", observedAt: T0 + 5000 }), sender);
     assert.deepEqual([r.status, r.body.duplicate], [200, false]);
-    r = await t.call("POST", "/v1/ingest/event", ev({ observedAt: T0 + 4000 }), sender);
-    assert.equal(r.body.duplicate, true);                         // same payment, a few seconds apart
-    assert.equal((await t.call("POST", "/v1/ingest/event", ev({ amount: "500", observedAt: T0 + 1000 }), sender)).body.duplicate, false);
+    r = await t.call("POST", "/v1/ingest/event", ev({ observedAt: T0 + 5600 }), sender);
+    assert.equal(r.body.duplicate, true);                         // same payment, within a second
+    assert.equal((await t.call("POST", "/v1/ingest/event", ev({ amount: "500", observedAt: T0 + 5000 }), sender)).body.duplicate, false);
 
     let list = (await t.call("GET", "/v1/events/Alex?source=direct")).body.events;
     assert.deepEqual(list.map((x) => [x.amount, x.status, x.reporterCount]).sort(), [["100.00", "unconfirmed", 1], ["500.00", "unconfirmed", 1]]);

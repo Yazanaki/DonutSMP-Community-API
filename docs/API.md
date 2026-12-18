@@ -49,7 +49,7 @@ The mod reports payment lines it sees (`You paid NAME $N (+$T tax)`, feed lines 
 
 | Route | Notes |
 |---|---|
-| `POST /v1/ingest/event` | `{ sender: { name, uuid? }, receiver: { name, uuid? }, amount, tax?, source: "direct"\|"feed", observedAt? }`. Names are resolved to UUIDs by the API (Mojang; `.Name` Bedrock names get a stable made-up id). Same sender, receiver and amount within `EVENT_DEDUP_WINDOW_MS` (5 s) is one event: `{ id, duplicate }`. A player token may send `direct` only as the sender or receiver. |
+| `POST /v1/ingest/event` | `{ sender: { name, uuid? }, receiver: { name, uuid? }, amount, tax?, source: "direct"\|"feed", observedAt? }`. Names are resolved to UUIDs by the API (Mojang; `.Name` Bedrock names get a stable made-up id). Same sender, receiver and amount within `EVENT_DEDUP_WINDOW_MS` (1 s) is one event: `{ id, duplicate }`. A player token may send `direct` only as the sender or receiver. |
 | `GET /v1/events/:player?source=&limit=` | Newest first, that player as sender or receiver. `{ id, sender, receiver, amount, tax, source, status, reporterCount, observedAt, checkedAt }`. There is deliberately no query for the events between two given players. |
 
 `status` is `unconfirmed`, `consistent`, `contradicted` or `confirmed`. A job runs every 5 minutes: for an event older than 10 minutes it compares the receiver's `money`
