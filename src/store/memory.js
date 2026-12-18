@@ -9,7 +9,6 @@ class MemoryStore {
     this.players = new Map();    // uuid -> {uuid,name,rank,cents,stats:{...},observedAt,reporter}
     this.online = new Map();     // uuid -> {uuid,name,seenAt}
     this.listings = new Map();   // id -> listing + lastSeen
-    this.members = new Map();    // uuid -> {uuid,name,branch}
   }
 
   async init() {}
@@ -98,11 +97,6 @@ class MemoryStore {
     for (const [id, l] of this.listings) if (l.lastSeen < now - ttl * 4) this.listings.delete(id);
     for (const [id, o] of this.online) if (o.seenAt < now - ttl * 4) this.online.delete(id);
   }
-
-  async setMembers(members) {
-    this.members = new Map(members.map((m) => [m.uuid, m]));
-  }
-  async getMembers() { return [...this.members.values()]; }
 }
 
 function cmp(a, b) { return a > b ? 1 : a < b ? -1 : 0; }

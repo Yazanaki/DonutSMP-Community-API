@@ -5,7 +5,6 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 const { createApp } = require("../src/app");
 const { MemoryStore } = require("../src/store/memory");
-const { extend } = require("../src/variants/yazanaki");
 const { load } = require("../src/config");
 
 const UUID_A = "11111111111111111111111111111111";
@@ -13,10 +12,10 @@ const UUID_B = "22222222-2222-2222-2222-222222222222";
 const KEY = "alice:s3cret";
 const ADMIN = "adminkey";
 
-async function boot({ yazanaki = false, publicRead = true, now = { t: 1_000_000_000_000 } } = {}) {
+async function boot({ publicRead = true, now = { t: 1_000_000_000_000 } } = {}) {
   const config = load({ REPORTER_KEYS: "alice:s3cret", ADMIN_KEY: ADMIN, PUBLIC_READ: String(publicRead) });
   const store = new MemoryStore();
-  const app = createApp({ store, config, extend: yazanaki ? extend : null, clock: () => now.t });
+  const app = createApp({ store, config, clock: () => now.t });
   const server = await new Promise((r) => { const s = http.createServer(app).listen(0, () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, path, body, key) => {
@@ -100,41 +99,17 @@ test("private mode: reads need a key", async () => {
   } finally { t.close(); }
 });
 
-test("yazanaki: members are admin-only and the total covers every member and branch", async () => {
-  const t = await boot({ yazanaki: true });
-  try {
-    const members = { members: [
-      { uuid: UUID_A, name: "Steve", branch: "North" },
-      { uuid: UUID_B, name: "Alex", branch: "South" },
-      { uuid: "33333333333333333333333333333333", name: "Ghost", branch: "South" } ] };
-    assert.equal((await t.call("PUT", "/v1/yazanaki/members", members, KEY)).status, 403);
-    assert.equal((await t.call("PUT", "/v1/yazanaki/members", members, ADMIN)).body.members, 3);
-
-    await t.call("POST", "/v1/ingest/balance", { observations: [
-      { uuid: UUID_A, name: "Steve", balance: "1000000000" },
-      { uuid: UUID_B, name: "Alex", balance: "250.50" },
-      { uuid: "44444444444444444444444444444444", name: "Outsider", balance: "999" } ] }, KEY);
-
-    const r = (await t.call("GET", "/v1/yazanaki/balance/total")).body;
-    assert.equal(r.total, "1000000250.50");          // the outsider is not counted
-    assert.equal(r.members, 3);
-    assert.equal(r.counted, 2);
-    assert.equal(r.missing, 1);                      // Ghost never reported
-    assert.equal(r.branches.North.total, "1000000000.00");
-    assert.equal(r.branches.South.total, "250.50");
-    assert.equal((await t.call("GET", "/v1/yazanaki/balance/branch/south")).body.counted, 1);
-    assert.equal((await t.call("GET", "/v1/yazanaki/balance/branch/nowhere")).status, 404);
-  } finally { t.close(); }
-});
-
-test("yazanaki: stateless sum over a uuid list, and the official-style stats route", async () => {
-  const t = await boot({ yazanaki: true });
+test("bulk balances: known players with a balance, the rest listed as missing; official-style stats route", async () => {
+  const t = await boot();
   try {
     await t.call("POST", "/v1/ingest/balance", { observations: [
       { uuid: UUID_A, name: "Steve", balance: "10" }, { uuid: UUID_B, name: "Alex", balance: "5.5" } ] }, KEY);
-    const r = (await t.call("POST", "/v1/yazanaki/balance/sum", { uuids: [UUID_A, UUID_B, "55555555555555555555555555555555", "junk"] })).body;
-    assert.deepEqual([r.total, r.members, r.counted, r.missing], ["15.50", 3, 2, 1]);
-    assert.equal((await t.call("POST", "/v1/yazanaki/balance/sum", { uuids: "x" })).status, 400);
+    await t.call("POST", "/v1/ingest/player", { players: [{ uuid: "66666666666666666666666666666666", name: "NoMoney", stats: { kills: 1 } }] }, KEY);
+    const r = (await t.call("POST", "/v1/balance/bulk", { uuids: [UUID_A, UUID_B, "66666666666666666666666666666666", "55555555555555555555555555555555", "junk"] })).body;
+    assert.deepEqual(r.balances.map((b) => [b.name, b.balance]).sort(), [["Alex", "5.50"], ["Steve", "10.00"]]);
+    assert.deepEqual(r.missing.sort(), ["55555555555555555555555555555555", "66666666666666666666666666666666"]);
+    assert.equal((await t.call("POST", "/v1/balance/bulk", { uuids: [] })).status, 400);
+    assert.equal((await t.call("POST", "/v1/balance/bulk", { uuids: "x" })).status, 400);
     assert.deepEqual((await t.call("GET", "/v1/stats/Alex")).body, { status: 200, result: { money: "5.50" } });
   } finally { t.close(); }
 });

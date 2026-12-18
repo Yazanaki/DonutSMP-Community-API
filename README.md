@@ -5,10 +5,7 @@ players running a client mod (see [mod spec](docs/mod-spec.md)). It does what th
 data comes from people's game clients instead of the server, so it only knows players who run the mod
 or were seen in someone's tab list.
 
-- **Global API** (`npm start`): anyone can read; people with a reporter key can write.
-- **Yazanaki copy** (`npm run start:yazanaki`): the same API plus the combined DonutSMP balance of
-  every Yazanaki member, for the KenzAI branch view embed. It is the same code with one extra
-  route file ([`src/variants/yazanaki.js`](src/variants/yazanaki.js)), run as its own instance with its own database prefix.
+A public, open-source API. Anyone can read it; players running the client mod feed it.
 
 Docs: [API reference](docs/API.md) · [Client mod spec](docs/mod-spec.md) · [Hosting it publicly](docs/HOSTING.md)
 
@@ -19,8 +16,7 @@ Needs Node 18+ and, for real use, MariaDB/MySQL. With no `DB_HOST` it runs in me
 ```bash
 cp .env.example .env     # fill in REPORTER_KEYS, ADMIN_KEY, DB_*
 npm install
-npm start                # global API
-npm run start:yazanaki   # Yazanaki copy (use a different PORT and DB_PREFIX)
+npm start
 npm test
 ```
 

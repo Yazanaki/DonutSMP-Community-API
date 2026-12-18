@@ -1,4 +1,4 @@
-package com.yazanaki.donutapi;
+package com.donutapi;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;

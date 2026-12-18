@@ -16,22 +16,9 @@ database**. The mod sends data to it; bots read from it. Visitors never touch yo
 
 | Option | Cost | Notes |
 |---|---|---|
-| **Your existing panel** (the one KenzAI runs on) | already paid | Create a second Node server, set `Startup` to `npm start`, create a database in the panel. It needs a **public port** (an allocation) and a way to get HTTPS: put Cloudflare in front (orange-cloud proxy to `host:port` only works on the ports Cloudflare supports: 8443 and 2053 are fine), or ask the host for a reverse proxy/subdomain. If the host cannot expose a public port, use another option. |
+| **Your existing panel** (if you already have a Node-capable panel) | already paid | Create a second Node server, set `Startup` to `npm start`, create a database in the panel. It needs a **public port** (an allocation) and a way to get HTTPS: put Cloudflare in front (orange-cloud proxy to `host:port` only works on the ports Cloudflare supports: 8443 and 2053 are fine), or ask the host for a reverse proxy/subdomain. If the host cannot expose a public port, use another option. |
 | **Small VPS** (Hetzner, etc.) | a few EUR/month | Most flexible. Install Node and MariaDB, run the app with systemd, and put Caddy in front: it gets the HTTPS certificate by itself. |
 | **App platform** (Fly, Render, Railway) | free tier or a few EUR | They give you HTTPS and a URL, but add a managed MySQL or use their database add-on. Free tiers may sleep, which delays the first request. |
-
-## Running two instances
-
-The global API and the Yazanaki copy are two processes of the same code with different ports and a
-`DB_PREFIX` each (they can share one database):
-
-```
-npm start                 # global API,  PORT=3000, DB_PREFIX=
-npm run start:yazanaki    # Yazanaki copy, PORT=3001, DB_PREFIX=yz_
-```
-
-Only the global one needs to be public. The Yazanaki copy can stay private; KenzAI reaches it with
-`COMMUNITY_API_URL` (and `COMMUNITY_API_KEY` if `PUBLIC_READ=false`).
 
 ## Keeping it healthy
 

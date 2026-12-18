@@ -1,4 +1,4 @@
-package com.yazanaki.donutapi;
+package com.donutapi;
 
 import org.junit.jupiter.api.Test;
 

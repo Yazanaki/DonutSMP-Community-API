@@ -3,7 +3,7 @@ plugins {
 }
 
 version = project.mod_version
-group = 'com.yazanaki'
+group = 'com.donutapi'
 base { archivesName = 'donutsmp-community-api' }
 
 repositories {

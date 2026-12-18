@@ -1,4 +1,4 @@
-package com.yazanaki.donutapi;
+package com.donutapi;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;

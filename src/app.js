@@ -32,10 +32,9 @@ const listingJson = (l) => ({
 });
 
 /**
- * createApp builds the API. `extend(app, ctx)` lets a variant (src/variants/*.js) add routes
- * without copying this file.
+ * createApp builds the API.
  */
-function createApp({ store, config, extend, clock = Date.now, fetchImpl = fetch }) {
+function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -146,7 +145,22 @@ function createApp({ store, config, extend, clock = Date.now, fetchImpl = fetch 
     } catch (e) { next(e); }
   });
 
-  // Official-API-shaped routes, so existing code (KenzAI's DonutSMP client) can point here.
+  // Many players at once, for bots that track a list (a team, a clan, a Discord server's members).
+  app.post("/v1/balance/bulk", ...read, async (req, res, next) => {
+    try {
+      const list = req.body && req.body.uuids;
+      if (!Array.isArray(list) || list.length === 0 || list.length > 1000) {
+        return res.status(400).json({ error: "uuids must be an array of 1-1000" });
+      }
+      const uuids = [...new Set(list.map(V.uuid).filter(Boolean))];
+      const now = clock();
+      const found = await store.getBalances(uuids);
+      const have = new Set(found.map((p) => p.uuid));
+      res.json({ balances: found.map((p) => balanceJson(p, now, config.staleMs)), missing: uuids.filter((u) => !have.has(u)) });
+    } catch (e) { next(e); }
+  });
+
+  // Official-API-shaped routes, so existing code written for the official API can point here.
   // Values are strings like the official API's. Only what reporters have seen is present.
   app.get("/v1/stats/:player", ...read, async (req, res, next) => {
     try {
@@ -276,8 +290,6 @@ function createApp({ store, config, extend, clock = Date.now, fetchImpl = fetch 
       res.json({ accepted: good.length, rejected });
     } catch (e) { next(e); }
   });
-
-  if (extend) extend(app, ctx);
 
   app.use((req, res) => res.status(404).json({ error: "not found" }));
   // eslint-disable-next-line no-unused-vars

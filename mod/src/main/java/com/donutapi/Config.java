@@ -1,4 +1,4 @@
-package com.yazanaki.donutapi;
+package com.donutapi;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;

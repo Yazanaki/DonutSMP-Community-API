@@ -5,7 +5,7 @@ const { createApp } = require("./app");
 const { MemoryStore } = require("./store/memory");
 
 /** Shared start-up for both entry points. */
-async function start(extend, label) {
+async function start(label) {
   const config = load();
   let store;
   if (config.db) {
@@ -19,7 +19,7 @@ async function start(extend, label) {
   if (!config.reporters.size && !config.adminKey) {
     console.warn("[api] no REPORTER_KEYS or ADMIN_KEY set: nobody can report data");
   }
-  const app = createApp({ store, config, extend });
+  const app = createApp({ store, config });
   app.listen(config.port, () => console.log(`[api] ${label} listening on :${config.port}`));
 }
 

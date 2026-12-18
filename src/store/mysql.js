@@ -8,7 +8,7 @@ const { INT_STATS } = require("../validate");
 class MysqlStore {
   constructor(cfg) {
     const p = cfg.prefix || "";
-    this.t = { pl: `${p}players`, on: `${p}online`, lst: `${p}auction_listings`, mem: `${p}members` };
+    this.t = { pl: `${p}players`, on: `${p}online`, lst: `${p}auction_listings` };
     this.pool = mysql.createPool({
       host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, database: cfg.database,
       connectionLimit: 8, supportBigNumbers: true, bigNumberStrings: true,
@@ -16,7 +16,7 @@ class MysqlStore {
   }
 
   async init() {
-    const { pl, on, lst, mem } = this.t;
+    const { pl, on, lst } = this.t;
     await this.pool.query(`CREATE TABLE IF NOT EXISTS \`${pl}\` (
       uuid CHAR(32) PRIMARY KEY,
       name VARCHAR(17) NOT NULL,
@@ -44,12 +44,6 @@ class MysqlStore {
       last_seen BIGINT NOT NULL,
       reporter VARCHAR(64) NOT NULL,
       INDEX (item, unit_cents), INDEX (last_seen)
-    )`);
-    await this.pool.query(`CREATE TABLE IF NOT EXISTS \`${mem}\` (
-      uuid CHAR(32) PRIMARY KEY,
-      name VARCHAR(17) NOT NULL,
-      branch VARCHAR(64) NOT NULL DEFAULT '',
-      INDEX (branch)
     )`);
   }
 
@@ -170,23 +164,6 @@ class MysqlStore {
   async prune(now, ttl) {
     await this.pool.query(`DELETE FROM \`${this.t.lst}\` WHERE last_seen < ?`, [now - ttl * 4]);
     await this.pool.query(`DELETE FROM \`${this.t.on}\` WHERE seen_at < ?`, [now - ttl * 4]);
-  }
-
-  async setMembers(members) {
-    const conn = await this.pool.getConnection();
-    try {
-      await conn.beginTransaction();
-      await conn.query(`DELETE FROM \`${this.t.mem}\``);
-      for (const m of members) {
-        await conn.query(`INSERT INTO \`${this.t.mem}\` (uuid,name,branch) VALUES (?,?,?)`, [m.uuid, m.name, m.branch]);
-      }
-      await conn.commit();
-    } catch (e) { await conn.rollback(); throw e; } finally { conn.release(); }
-  }
-
-  async getMembers() {
-    const [rows] = await this.pool.query(`SELECT uuid, name, branch FROM \`${this.t.mem}\``);
-    return rows;
   }
 }
 

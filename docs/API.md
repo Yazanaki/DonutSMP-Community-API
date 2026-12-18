@@ -1,7 +1,7 @@
 # API reference
 
 All bodies are JSON. Money is a decimal string with two places (`"1234.50"`), never a float.
-Writes need `Authorization: Bearer <token>`: a player token (below), a reporter key `<id>:<secret>` from `REPORTER_KEYS`, or the admin key.
+Writes need `Authorization: Bearer <token>`: a player token (below), a reporter key `<id>:<secret>` from `REPORTER_KEYS`, or the admin key (which, like a reporter key, can report any player).
 Reads are open unless `PUBLIC_READ=false`. Limits: 120 reads/min, 60 writes/min per key or IP.
 
 ## Who can write
@@ -20,7 +20,7 @@ admin key can report anyone; the maintainer uses them for trusted tools.
 ## Players
 
 Stats the mod can report: `money`, `shards`, `kills`, `deaths`, `mobs_killed`, `broken_blocks`,
-`placed_blocks`, `playtime_ms` (the same set KenzAI read from the official API), plus `rank`.
+`placed_blocks`, `playtime_ms` (the same set the official API had), plus `rank`.
 Money is a decimal string; the others are whole numbers (number or string).
 
 | Route | Notes |
@@ -28,6 +28,7 @@ Money is a decimal string; the others are whole numbers (number or string).
 | `GET /v1/player/:player` | UUID (dashes optional) or username. `{ uuid, name, rank, online, onlineSeenAt, stats, observedAt, stale }`. 404 until someone has reported them. |
 | `GET /v1/online` | Players seen in a reporter's tab list in the last 2 minutes. |
 | `GET /v1/balance/:player`, `GET /v1/balance/top?limit=` | Money only. |
+| `POST /v1/balance/bulk` | `{ "uuids": [...] }`, 1-1000. `{ balances: [{ uuid, name, balance, observedAt, stale }], missing: [uuid] }`. For bots that track a list of players: sum or rank them yourself. |
 | `GET /v1/stats/:player` | Official-API shape: `{ status, result: { money, kills, deaths, shards, playtime (ms), ... } }`, values as strings. Only stats someone reported are present. |
 | `GET /v1/lookup/:player` | Official-API shape: `{ status, result: { username, uuid, rank?, location? } }`. `location` is `"DonutSMP"` while online. |
 | `GET /v1/leaderboards/:type/:page` | `type`: `money`, `kills`, `deaths`, `shards`, `playtime`, `mobs_killed`, `broken_blocks`, `placed_blocks`. 50 per page. `{ status, result: [{ username, uuid, value }] }`. |
@@ -53,17 +54,3 @@ A listing is identified by seller + item + count + price, so two identical listi
 ## Health
 
 `GET /health` returns `{ ok: true }`.
-
-## Yazanaki copy only
-
-| Route | Notes |
-|---|---|
-| `PUT /v1/yazanaki/members` | Admin. Replaces the member list: `{ "members": [{ "uuid", "name", "branch" }] }`. KenzAI pushes this (linked Minecraft accounts and their branch). |
-| `POST /v1/yazanaki/balance/sum` | `{ "uuids": [...] }` (max 5000). Total for exactly those players, no stored list needed. KenzAI's branch embed uses this. |
-| `GET /v1/yazanaki/balance/total` | Combined balance of all members, plus a `branches` object with one summary per branch. |
-| `GET /v1/yazanaki/balance/branch/:branch` | One branch (case-insensitive). 404 if it has no members. |
-| `GET /v1/yazanaki/balance/top?limit=10` | Richest members. |
-
-A summary is `{ total, members, counted, missing, stale, oldestObservedAt }`. `missing` is how many
-members no reporter has ever seen and `stale` how many are older than 24 h, so the embed can show
-"about $X (3 of 40 not tracked)" instead of pretending the total is complete.

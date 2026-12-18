@@ -2,8 +2,8 @@
 
 A normal Fabric client mod anyone can install. While the player is on DonutSMP it reads what the
 game already shows them and reports it to the API, so anyone can build Discord bots and sites that
-show a player's balance, playtime, shards, kills, deaths and so on. It is **separate from the
-Yazanaki Empire mod**: no Empire sign-in, no Yazanaki code. It lives in `mod/` of this repo.
+show a player's balance, playtime, shards, kills, deaths and so on. It stands alone (no other mod is
+needed) and lives in `mod/` of this repo.
 
 > **Not verified.** DonutSMP's scoreboard/chat wording and its rules on client mods were not
 > checked, and the mod has not been compiled or run. Every pattern below is a placeholder to
@@ -22,7 +22,7 @@ mod (in game) ──HTTPS──> API (your host) ──> MariaDB
 
 ## What it reports
 
-The stat list is what KenzAI used from the official API (`stats` + `lookup` + leaderboards):
+The stat list matches what the official API offered (`stats` + `lookup` + leaderboards):
 
 | Stat | Likely in-game source (to confirm) |
 |---|---|

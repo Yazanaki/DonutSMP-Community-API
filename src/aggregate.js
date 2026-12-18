@@ -21,26 +21,4 @@ function priceStats(rows) {
   };
 }
 
-/** Sum of the balances we have for a set of members, plus how complete that number is. */
-function sumBalances(members, balances, now, staleMs) {
-  const byUuid = new Map(balances.map((b) => [b.uuid, b]));
-  let total = 0n, counted = 0, stale = 0, oldest = null;
-  for (const m of members) {
-    const b = byUuid.get(m.uuid);
-    if (!b) continue;
-    total += b.cents;
-    counted++;
-    if (now - b.observedAt > staleMs) stale++;
-    if (oldest === null || b.observedAt < oldest) oldest = b.observedAt;
-  }
-  return {
-    total: money.format(total),
-    members: members.length,
-    counted,                             // members we have any balance for
-    missing: members.length - counted,   // members never seen by a reporter
-    stale,                               // counted, but older than staleMs
-    oldestObservedAt: oldest,
-  };
-}
-
-module.exports = { priceStats, sumBalances };
+module.exports = { priceStats };
