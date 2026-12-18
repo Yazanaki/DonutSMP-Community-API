@@ -4,7 +4,7 @@
   "description": "Community-run API for DonutSMP data (balances, auction prices) reported by players' mods.",
   "main": "src/index.js",
   "license": "MIT",
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=20" },
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test test/*.test.js"
