@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.authlib.exceptions.AuthenticationException;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.world.scores.DisplaySlot;
 import net.minecraft.world.scores.Objective;
@@ -14,7 +13,6 @@ import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -23,13 +21,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Reads what the player already sees (sidebar, tab list) and reports it. Reading happens on the game
+ * Reads what the player already sees (the sidebar) and reports it. Reading happens on the game
  * thread each second; every network call runs on one background thread, so the game never waits on it.
  */
 final class Reporter {
-    static final String VERSION = "0.1.0";
+    static final String VERSION = "0.2.0";
 
-    private static final long STATS_MIN_GAP_MS = 30_000, STATS_REFRESH_MS = 10 * 60_000, ROSTER_EVERY_MS = 60_000;
+    private static final long STATS_MIN_GAP_MS = 30_000, STATS_REFRESH_MS = 10 * 60_000, FLUSH_EVERY_MS = 30_000;
 
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "donutapi-worker");
@@ -40,7 +38,8 @@ final class Reporter {
 
     private static int ticks;
     private static Map<String, String> lastStats = Map.of();
-    private static long lastStatsAt, lastRosterAt;
+    private static long lastStatsAt, lastFlushAt;
+    private static boolean wasOnServer;
     private static volatile String status = "idle";
 
     private Reporter() {}
@@ -50,13 +49,24 @@ final class Reporter {
     /** Runs a network job on the background thread. */
     static void async(Runnable job) { WORKER.execute(job); }
 
+    /** True while reporting is on, signed in, and the player is on a configured server. */
+    static boolean active(Minecraft mc) {
+        Config cfg = Config.get();
+        ServerData server = mc.getCurrentServer();
+        return cfg.enabled && !cfg.api().isEmpty() && !cfg.token.isEmpty()
+                && mc.player != null && mc.level != null && server != null && cfg.isServer(server.ip);
+    }
+
     /** Called every client tick. Does real work once a second. */
     static void tick(Minecraft mc) {
         if (++ticks % 20 != 0) return;
         Config cfg = Config.get();
-        if (!cfg.enabled || cfg.api().isEmpty() || cfg.token.isEmpty()) { status = cfg.api().isEmpty() ? "no API address" : cfg.token.isEmpty() ? "not signed in" : "off"; return; }
         ServerData server = mc.getCurrentServer();
-        if (mc.player == null || mc.level == null || server == null || !cfg.isServer(server.ip)) { status = "not on a configured server"; return; }
+        boolean onServer = mc.player != null && mc.level != null && server != null && cfg.isServer(server.ip);
+        if (!onServer && wasOnServer) reset();                      // left the server: forget what we last saw there
+        wasOnServer = onServer;
+        if (!cfg.enabled || cfg.api().isEmpty() || cfg.token.isEmpty()) { status = cfg.api().isEmpty() ? "no API address" : cfg.token.isEmpty() ? "not signed in" : "off"; return; }
+        if (!onServer) { status = "not on a configured server"; return; }
         status = "reporting";
         long now = System.currentTimeMillis();
         Lookup.tick(mc, cfg, now);
@@ -70,13 +80,24 @@ final class Reporter {
                 sendStats(mc.player.getUUID(), mc.player.getGameProfile().name(), stats);
             }
         }
-        if (now - lastRosterAt >= ROSTER_EVERY_MS) {
-            lastRosterAt = now;
-            sendRoster(roster(mc));
+        if (now - lastFlushAt >= FLUSH_EVERY_MS) {
+            lastFlushAt = now;
+            if (Outbox.size() > 0) WORKER.execute(() -> Outbox.flush(Config.get().token));
         }
     }
 
-    static void reset() { lastStats = Map.of(); lastStatsAt = 0; lastRosterAt = 0; }
+    static void reset() { lastStats = Map.of(); lastStatsAt = 0; lastFlushAt = 0; Lookup.reset(); }
+
+    /** One line for /donutapi status. */
+    static String statusLine() {
+        Config cfg = Config.get();
+        long last = Lookup.lastOwnAt;
+        String own = !cfg.balTimer ? "own balance check off"
+                : last == 0 ? "own balance check every " + cfg.balIntervalMin + " min (none yet)"
+                : "own balance last checked " + Math.max((System.currentTimeMillis() - last) / 60_000, 0) + " min ago, every " + cfg.balIntervalMin + " min";
+        return status + " | " + own + " | lookups " + (cfg.lookups ? "on" : "off") + " | payment events " + (cfg.events ? "on" : "off")
+                + " | queued reports " + Outbox.size();
+    }
 
     // ── Reading the game ────────────────────────────────────────────────────
 
@@ -97,25 +118,16 @@ final class Reporter {
         return out;
     }
 
-    /** Everyone in the tab list, with UUID. */
-    static List<Map.Entry<UUID, String>> roster(Minecraft mc) {
-        List<Map.Entry<UUID, String>> out = new ArrayList<>();
-        if (mc.getConnection() == null) return out;
-        for (PlayerInfo info : mc.getConnection().getOnlinePlayers()) {
-            out.add(Map.entry(info.getProfile().id(), info.getProfile().name()));
-        }
-        return out;
-    }
-
     // ── Reporting ───────────────────────────────────────────────────────────
 
-    private static void sendStats(UUID uuid, String name, Map<String, String> stats) {
+    static void sendStats(UUID uuid, String name, Map<String, String> stats) {
         JsonObject player = new JsonObject();
         player.addProperty("uuid", uuid.toString());
         player.addProperty("name", name);
         JsonObject s = new JsonObject();
         stats.forEach(s::addProperty);
         player.add("stats", s);
+        player.addProperty("observedAt", System.currentTimeMillis());
         JsonArray list = new JsonArray();
         list.add(player);
         JsonObject body = new JsonObject();
@@ -123,33 +135,25 @@ final class Reporter {
         submit("/v1/ingest/player", body);
     }
 
-    private static void sendRoster(List<Map.Entry<UUID, String>> roster) {
-        if (roster.isEmpty()) return;
-        JsonArray list = new JsonArray();
-        for (Map.Entry<UUID, String> e : roster.subList(0, Math.min(roster.size(), 500))) {
-            JsonObject o = new JsonObject();
-            o.addProperty("uuid", e.getKey().toString());
-            o.addProperty("name", e.getValue());
-            list.add(o);
-        }
-        JsonObject body = new JsonObject();
-        body.add("players", list);
-        submit("/v1/ingest/online", body);
-    }
-
-    private static void submit(String path, JsonObject body) {
+    /** Sends a report on the worker thread; one that cannot be delivered right now is queued and retried. */
+    static void submit(String path, JsonObject body) {
+        String text = body.toString();
         WORKER.execute(() -> {
             try {
-                Api.Reply r = Api.post(path, body, Config.get().token);
+                Api.Reply r = Api.postRaw(path, text, Config.get().token);
                 if (r.status() == 401) {            // token expired or secret rotated: sign in again once
+                    Outbox.add(path, text);
                     Config.get().token = "";
                     Config.save();
                     signIn(null);
+                } else if (r.status() == 429 || r.status() >= 500) {
+                    Outbox.add(path, text);
                 } else if (r.status() >= 400) {
-                    Log.warn(path + " answered " + r.status());
+                    Log.warn(path + " answered " + r.status() + " " + r.body());
                 }
             } catch (Exception e) {
                 Log.warn(path + " failed: " + e.getMessage());
+                Outbox.add(path, text);
             }
         });
     }

@@ -12,10 +12,10 @@ const UUID_B = "22222222-2222-2222-2222-222222222222";
 const KEY = "alice:s3cret";
 const ADMIN = "adminkey";
 
-async function boot({ publicRead = true, now = { t: 1_000_000_000_000 } } = {}) {
-  const config = load({ REPORTER_KEYS: "alice:s3cret", ADMIN_KEY: ADMIN, PUBLIC_READ: String(publicRead) });
+async function boot({ publicRead = true, now = { t: 1_000_000_000_000 }, fetchImpl } = {}) {
+  const config = load({ REPORTER_KEYS: "alice:s3cret", ADMIN_KEY: ADMIN, PUBLIC_READ: String(publicRead), TOKEN_SECRET: "secret-secret" });
   const store = new MemoryStore();
-  const app = createApp({ store, config, clock: () => now.t });
+  const app = createApp({ store, config, clock: () => now.t, fetchImpl });
   const server = await new Promise((r) => { const s = http.createServer(app).listen(0, () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, path, body, key) => {
@@ -26,7 +26,7 @@ async function boot({ publicRead = true, now = { t: 1_000_000_000_000 } } = {}) 
     });
     return { status: res.status, body: await res.json() };
   };
-  return { call, now, close: () => server.close() };
+  return { call, now, store, config, close: () => server.close() };
 }
 
 test("balances: reporters write, anyone reads, big numbers stay exact", async () => {
@@ -134,7 +134,6 @@ test("players: partial stat reports merge, are served in the official shape, and
     const p = (await t.call("GET", "/v1/player/steve")).body;
     assert.deepEqual(p.stats, { money: "1500000.50", shards: "99", kills: "12", deaths: "3", playtime_ms: "3600000" });
     assert.equal(p.rank, "Donut");
-    assert.equal(p.online, false);
 
     assert.deepEqual((await t.call("GET", "/v1/stats/Steve")).body.result,
       { money: "1500000.50", shards: "99", kills: "12", deaths: "3", playtime: "3600000" });
@@ -146,20 +145,56 @@ test("players: partial stat reports merge, are served in the official shape, and
   } finally { t.close(); }
 });
 
-test("online roster: players show as online until the TTL passes", async () => {
-  const t = await boot();
+test("events: stored unconfirmed, deduplicated, own-account rule, balance check, history", async () => {
+  const mojang = async (url) => {
+    const id = { steve: UUID_A, alex: UUID_B.replace(/-/g, "") }[String(url).split("/").pop().toLowerCase()];
+    return id ? { status: 200, json: async () => ({ id }) } : { status: 404, json: async () => ({}) };
+  };
+  const t = await boot({ fetchImpl: mojang });
+  const { issueToken } = require("../src/auth");
+  const { checkEvents, prune } = require("../src/jobs");
+  const T0 = t.now.t;
+  const A = UUID_A, B = UUID_B.replace(/-/g, "");
+  const ev = (o) => ({ sender: { name: "Steve" }, receiver: { name: "Alex" }, amount: "100", source: "direct", observedAt: T0, ...o });
   try {
-    await t.call("POST", "/v1/ingest/player", { players: [{ uuid: UUID_A, name: "Steve", rank: "Donut", stats: { kills: 1 } }] }, KEY);
-    assert.equal((await t.call("POST", "/v1/ingest/online", { players: [{ uuid: UUID_A, name: "Steve" }, { uuid: "x", name: "bad" }] })).status, 401);
-    const r = await t.call("POST", "/v1/ingest/online", { players: [{ uuid: UUID_A, name: "Steve" }, { uuid: "x", name: "bad" }] }, KEY);
-    assert.deepEqual(r.body, { accepted: 1, rejected: 1 });
-    assert.equal((await t.call("GET", "/v1/player/Steve")).body.online, true);
-    assert.deepEqual((await t.call("GET", "/v1/lookup/Steve")).body.result, { username: "Steve", uuid: UUID_A, rank: "Donut", location: "DonutSMP" });
-    assert.equal((await t.call("GET", "/v1/online")).body.count, 1);
-    t.now.t += 3 * 60_000;
-    assert.equal((await t.call("GET", "/v1/player/Steve")).body.online, false);
-    assert.equal((await t.call("GET", "/v1/online")).body.count, 0);
-    assert.equal((await t.call("GET", "/v1/lookup/Steve")).body.result.location, undefined);
+    // History: a change is logged once, a repeat of the same value is not.
+    const rep = (uuid, name, money, at) => t.call("POST", "/v1/ingest/player", { players: [{ uuid, name, stats: { money }, observedAt: at }] }, KEY);
+    await rep(B, "Alex", "1000", T0 - 60_000);
+    await rep(B, "Alex", "1000", T0 - 30_000);
+    await rep(B, "Alex", "1300", T0 + 60_000);
+    let h = (await t.call("GET", "/v1/history/Alex/money?resolution=raw")).body;
+    assert.deepEqual(h.points.map((x) => x.value), ["1000.00", "1300.00"]);
+
+    // Events: needs a player the API can resolve; a player token may only report its own payments.
+    assert.equal((await t.call("POST", "/v1/ingest/event", ev({ receiver: { name: "Nobody_" } }), KEY)).status, 422);
+    assert.equal((await t.call("POST", "/v1/ingest/event", ev({ source: "other" }), KEY)).status, 400);
+    const third = issueToken(t.config, "33333333333333333333333333333333", T0);
+    assert.equal((await t.call("POST", "/v1/ingest/event", ev({}), third)).status, 403);
+    assert.equal((await t.call("POST", "/v1/ingest/event", ev({ source: "feed", amount: "77" }), third)).status, 200);   // a follower may report the feed
+    const sender = issueToken(t.config, A, T0);
+    let r = await t.call("POST", "/v1/ingest/event", ev({ amount: "$100", tax: "5", observedAt: T0 + 2000 }), sender);
+    assert.deepEqual([r.status, r.body.duplicate], [200, false]);
+    r = await t.call("POST", "/v1/ingest/event", ev({ observedAt: T0 + 4000 }), sender);
+    assert.equal(r.body.duplicate, true);                         // same payment, a few seconds apart
+    assert.equal((await t.call("POST", "/v1/ingest/event", ev({ amount: "500", observedAt: T0 + 1000 }), sender)).body.duplicate, false);
+
+    let list = (await t.call("GET", "/v1/events/Alex?source=direct")).body.events;
+    assert.deepEqual(list.map((x) => [x.amount, x.status, x.reporterCount]).sort(), [["100.00", "unconfirmed", 1], ["500.00", "unconfirmed", 1]]);
+    assert.equal(list[0].reporterId, undefined);
+
+    // Balance check: Alex went 1000 -> 1300 around the events. +100 fits, +500 does not.
+    assert.equal(await checkEvents(t.store, t.config, T0 + 60_000), 0);        // too young
+    t.now.t = T0 + 20 * 60_000;
+    assert.equal(await checkEvents(t.store, t.config, t.now.t), 3);
+    list = (await t.call("GET", "/v1/events/Alex?source=direct")).body.events;
+    assert.deepEqual(Object.fromEntries(list.map((x) => [x.amount, x.status])), { "100.00": "consistent", "500.00": "contradicted" });
+
+    // Retention drops raw rows and events, never the daily snapshot.
+    t.now.t = T0 + 100 * 86_400_000;
+    await prune(t.store, t.config, t.now.t);
+    assert.equal((await t.call("GET", "/v1/events/Alex")).body.events.length, 0);
+    assert.equal((await t.call("GET", "/v1/history/Alex/money?resolution=raw")).body.points.length, 0);
+    assert.equal((await t.call("GET", "/v1/history/Alex/money?days=3650")).body.points.length > 0, true);
   } finally { t.close(); }
 });
 

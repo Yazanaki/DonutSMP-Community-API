@@ -27,11 +27,21 @@ public final class Config {
     public List<String> serverAddresses = List.of("donutsmp.net");
     public Map<String, String> patterns = StatsExtractor.defaultPatterns();
     public String rankPattern = "";   // optional: one capture group, matched against the sidebar lines
-    // On-demand lookups of other players' balances (see Lookup). On by default: it runs a command for you, only when the API asks.
+    // Background balance checks. Both run /bal in the background, so both can be switched off.
+    // Own balance on a timer (minutes, never below 3):
+    public boolean balTimer = true;
+    public int balIntervalMin = 5;
+    // On-demand lookups of other players' balances (see Lookup): only when the API asks, at most one per 30 s.
     public boolean lookups = true;
     public String lookupCommand = "bal {name}";
-    /** One capture group: the amount in the command's reply. A guess; check it with the server's real reply. */
-    public String lookupPattern = "(?i)balance\\W*\\$?\\s*([0-9][0-9.,]*\\s*[KMBT]?)";
+    /**
+     * The whole reply line. Group 1 is the player's name (absent for "You have ..."), group 2 the amount.
+     * Observed: "You have $320,378,611" and "NAME has $43.7". Check with /donutapi dump.
+     */
+    public String replyPattern = "(?i)^(?:(\\.?[A-Za-z0-9_]{3,16}) has|you have) \\$?\\s*([0-9][0-9.,]*\\s*[KMBT]?)\\s*$";
+    // Payments and income read from system/feed lines (EventParser). Never player chat: only lines that match a rule here.
+    public boolean events = true;
+    public Map<String, EventParser.Rule> eventRules = EventParser.defaultRules();
 
     public static Config get() { return instance; }
 
@@ -44,6 +54,9 @@ public final class Config {
                     if (c.patterns == null) c.patterns = new LinkedHashMap<>();
                     // Stats the file does not mention keep their defaults.
                     StatsExtractor.defaultPatterns().forEach(c.patterns::putIfAbsent);
+                    if (c.eventRules == null) c.eventRules = new LinkedHashMap<>();
+                    EventParser.defaultRules().forEach(c.eventRules::putIfAbsent);
+                    if (c.balIntervalMin < 3) c.balIntervalMin = 3;
                     if (c.serverAddresses == null || c.serverAddresses.isEmpty()) c.serverAddresses = List.of("donutsmp.net");
                     instance = c;
                 }

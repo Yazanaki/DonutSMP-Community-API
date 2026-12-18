@@ -7,7 +7,9 @@ const { INT_STATS } = require("../validate");
 class MemoryStore {
   constructor() {
     this.players = new Map();    // uuid -> {uuid,name,rank,cents,stats:{...},observedAt,reporter}
-    this.online = new Map();     // uuid -> {uuid,name,seenAt}
+    this.log = [];               // {uuid,stat,value,at}: every change, pruned after the retention window
+    this.daily = new Map();      // "uuid|stat|day" -> {uuid,stat,day,value,at}: last value of each day, kept for good
+    this.events = [];
     this.listings = new Map();   // id -> listing + lastSeen
   }
 
@@ -55,12 +57,67 @@ class MemoryStore {
       .map((p) => ({ player: p, value: val(p) }));
   }
 
-  async touchOnline(roster, now) {
-    for (const r of roster) this.online.set(r.uuid, { ...r, seenAt: now });
+  // ── History ───────────────────────────────────────────────────────────
+  async logStats(uuid, entries, at) {
+    for (const e of entries) {
+      this.log.push({ uuid, stat: e.stat, value: e.value, at });
+      const day = Math.floor(at / 86_400_000), k = `${uuid}|${e.stat}|${day}`, cur = this.daily.get(k);
+      if (!cur || at >= cur.at) this.daily.set(k, { uuid, stat: e.stat, day, value: e.value, at });
+    }
   }
-  async onlineSeenAt(uuid) { const o = this.online.get(uuid); return o ? o.seenAt : null; }
-  async listOnline(now, ttl) {
-    return [...this.online.values()].filter((o) => o.seenAt >= now - ttl);
+
+  async history(uuid, stat, { daily, since, limit }) {
+    const rows = daily
+      ? [...this.daily.values()].filter((r) => r.uuid === uuid && r.stat === stat && r.at >= since)
+      : this.log.filter((r) => r.uuid === uuid && r.stat === stat && r.at >= since);
+    return rows.sort((a, b) => a.at - b.at).slice(-limit).map((r) => ({ at: r.at, value: r.value }));
+  }
+
+  /** The last value at or before t and the first at or after it, each within `window` ms. */
+  async valueAround(uuid, stat, t, window) {
+    let before = null, after = null;
+    for (const r of this.log) {
+      if (r.uuid !== uuid || r.stat !== stat) continue;
+      if (r.at <= t && r.at >= t - window && (!before || r.at > before.at)) before = r;
+      if (r.at >= t && r.at <= t + window && (!after || r.at < after.at)) after = r;
+    }
+    return { before: before ? before.value : null, after: after ? after.value : null };
+  }
+
+  // ── Events ────────────────────────────────────────────────────────────
+  static dedupKey(e) {
+    return crypto.createHash("sha1").update(`${e.sender.uuid}|${e.receiver.uuid}|${e.amountCents}`).digest("hex");
+  }
+
+  /** Stores an event as unconfirmed, unless the same payment is already there within `window` ms. */
+  async addEvent(e, reporterId, window) {
+    const key = MemoryStore.dedupKey(e);
+    const dup = this.events.find((x) => x.dedupKey === key && Math.abs(x.observedAt - e.observedAt) <= window);
+    if (dup) return { id: dup.id, duplicate: true };
+    const row = { id: crypto.randomUUID(), dedupKey: key, sender: e.sender, receiver: e.receiver, amountCents: e.amountCents,
+      taxCents: e.taxCents, source: e.source, reporterId, firstReporterId: reporterId, reporterCount: 1,
+      observedAt: e.observedAt, status: "unconfirmed", checkedAt: null };
+    this.events.push(row);
+    return { id: row.id, duplicate: false };
+  }
+
+  async playerEvents(uuid, { source, limit }) {
+    return this.events.filter((x) => (x.sender.uuid === uuid || x.receiver.uuid === uuid) && (!source || x.source === source))
+      .sort((a, b) => b.observedAt - a.observedAt).slice(0, limit);
+  }
+
+  async eventsToCheck(from, to, limit) {
+    return this.events.filter((x) => x.status === "unconfirmed" && x.observedAt >= from && x.observedAt <= to).slice(0, limit);
+  }
+
+  async setEventStatus(id, status, at) {
+    const x = this.events.find((e) => e.id === id);
+    if (x) { x.status = status; x.checkedAt = at; }
+  }
+
+  async pruneHistory(cutoff) {
+    this.log = this.log.filter((r) => r.at >= cutoff);
+    this.events = this.events.filter((e) => e.observedAt >= cutoff);
   }
 
   static listingId(l) {
@@ -95,7 +152,6 @@ class MemoryStore {
 
   async prune(now, ttl) {
     for (const [id, l] of this.listings) if (l.lastSeen < now - ttl * 4) this.listings.delete(id);
-    for (const [id, o] of this.online) if (o.seenAt < now - ttl * 4) this.online.delete(id);
   }
 }
 

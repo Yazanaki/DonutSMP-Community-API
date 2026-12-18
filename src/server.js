@@ -3,6 +3,7 @@
 const { load } = require("./config");
 const { createApp } = require("./app");
 const { MemoryStore } = require("./store/memory");
+const { schedule } = require("./jobs");
 
 /** Shared start-up for both entry points. */
 async function start(label) {
@@ -19,6 +20,7 @@ async function start(label) {
   if (!config.reporters.size && !config.adminKey) {
     console.warn("[api] no REPORTER_KEYS or ADMIN_KEY set: nobody can report data");
   }
+  schedule(store, config);
   const app = createApp({ store, config });
   app.listen(config.port, () => console.log(`[api] ${label} listening on :${config.port}`));
 }

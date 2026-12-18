@@ -10,7 +10,6 @@ const { issueToken, identify, requireRole, readAccess, rateLimit } = require("./
 
 const MAX_BALANCES = 50;
 const MAX_LISTINGS = 200;
-const MAX_ROSTER = 500;
 const PAGE_SIZE = 50;
 
 const balanceJson = (b, now, staleMs) => ({
@@ -140,7 +139,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
       const r = V.playerObservation({ uuid: c.uuid, name: c.name, stats: { money: b.money } }, clock());
       if (r.error) return res.status(400).json({ error: r.error });
       claimed.delete(k);
-      await store.upsertPlayer(r.value, req.who.id);
+      await save(r.value, req.who.id);
       res.json({ ok: true });
     } catch (e) { next(e); }
   });
@@ -180,9 +179,17 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
     }
     return { player, refreshing };
   };
-  const onlineAt = async (uuid, now) => {
-    const t = await store.onlineSeenAt(uuid);
-    return t !== null && now - t <= config.onlineTtlMs ? t : null;
+  // One place that stores an observation, so every route also keeps the change history.
+  const save = async (o, reporterId) => {
+    const prev = await store.getPlayer(o.uuid);
+    await store.upsertPlayer(o, reporterId);
+    if (prev && prev.observedAt > o.observedAt) return;                  // an older report changes nothing
+    const entries = [];
+    for (const [stat, value] of Object.entries(o.stats)) {
+      const old = stat === "money" ? prev && prev.cents : prev && prev.stats[stat];
+      if (old === null || old === undefined || old !== value) entries.push({ stat, value });
+    }
+    if (entries.length) await store.logStats(o.uuid, entries, o.observedAt);
   };
 
   // The whole picture of one player.
@@ -192,16 +199,8 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
       if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
       if (!p) return res.status(404).json({ error: "nothing reported for this player yet", refreshing });
       const now = clock();
-      const seen = await onlineAt(p.uuid, now);
-      res.json({ uuid: p.uuid, name: p.name, rank: p.rank, online: seen !== null, onlineSeenAt: seen,
+      res.json({ uuid: p.uuid, name: p.name, rank: p.rank,
         stats: statsJson(p), observedAt: p.observedAt, stale: isStale(p, now), refreshing });
-    } catch (e) { next(e); }
-  });
-
-  app.get("/v1/online", ...read, async (req, res, next) => {
-    try {
-      const list = await store.listOnline(clock(), config.onlineTtlMs);
-      res.json({ count: list.length, players: list.map((o) => ({ uuid: o.uuid, name: o.name, seenAt: o.seenAt })) });
     } catch (e) { next(e); }
   });
 
@@ -256,9 +255,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
       const { bad, player: p } = await findPlayer(req.params.player);
       if (bad) return res.status(400).json({ status: 400, message: "bad username" });
       if (!p) return res.status(404).json({ status: 404, message: "nothing reported for this player yet" });
-      const seen = await onlineAt(p.uuid, clock());
-      res.json({ status: 200, result: { username: p.name, uuid: p.uuid, ...(p.rank ? { rank: p.rank } : {}),
-        ...(seen !== null ? { location: "DonutSMP" } : {}) } });
+      res.json({ status: 200, result: { username: p.name, uuid: p.uuid, ...(p.rank ? { rank: p.rank } : {}) } });
     } catch (e) { next(e); }
   });
 
@@ -287,7 +284,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
         const r = V.playerObservation(list[i], now);
         if (r.error) { rejected.push({ index: i, error: r.error }); continue; }
         if (!mayReport(req.who, r.value.uuid)) { rejected.push({ index: i, error: "players may only report their own stats" }); continue; }
-        await store.upsertPlayer(r.value, req.who.id);
+        await save(r.value, req.who.id);
         accepted++;
       }
       res.json({ accepted, rejected });
@@ -309,23 +306,64 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
         const r = V.playerObservation({ uuid: o.uuid, name: o.name, stats: { money: o.balance }, observedAt: o.observedAt }, now);
         if (r.error) { rejected.push({ index: i, error: r.error }); continue; }
         if (!mayReport(req.who, r.value.uuid)) { rejected.push({ index: i, error: "players may only report their own stats" }); continue; }
-        await store.upsertPlayer(r.value, req.who.id);
+        await save(r.value, req.who.id);
         accepted++;
       }
       res.json({ accepted, rejected });
     } catch (e) { next(e); }
   });
 
-  // Who is on the server right now, from a reporter's tab list. Each report refreshes those players.
-  app.post("/v1/ingest/online", ...report, async (req, res, next) => {
+  // ── Payments and income events ──────────────────────────────────────────
+  // Stored at once as "unconfirmed"; the balance-check job (jobs.js) sets consistent/contradicted later.
+  // A player token may report a direct payment only if it is the sender or the receiver (its own account);
+  // feed lines are what a follower saw about someone else.
+  app.post("/v1/ingest/event", ...report, async (req, res, next) => {
     try {
-      const list = req.body && req.body.players;
-      if (!Array.isArray(list) || list.length > MAX_ROSTER) {
-        return res.status(400).json({ error: `players must be an array of at most ${MAX_ROSTER}` });
+      const r = V.event(req.body, clock());
+      if (r.error) return res.status(400).json({ error: r.error });
+      const e = r.value;
+      for (const side of [e.sender, e.receiver]) {
+        side.uuid = side.uuid || await resolveUuid(side.name);
+        if (!side.uuid) return res.status(422).json({ error: `could not resolve ${side.name} to a player id` });
       }
-      const roster = list.map(V.rosterEntry).filter(Boolean);
-      await store.touchOnline(roster, clock());
-      res.json({ accepted: roster.length, rejected: list.length - roster.length });
+      if (req.who.role === "player" && e.source === "direct" && req.who.uuid !== e.sender.uuid && req.who.uuid !== e.receiver.uuid) {
+        return res.status(403).json({ error: "a direct payment can only be reported by its sender or receiver" });
+      }
+      const out = await store.addEvent(e, req.who.id, config.eventWindowMs);
+      res.json({ id: out.id, duplicate: out.duplicate });
+    } catch (e) { next(e); }
+  });
+
+  // Newest first, for one player (as sender or receiver). There is deliberately no filter by a second player.
+  app.get("/v1/events/:player", ...read, async (req, res, next) => {
+    try {
+      const { bad, player: p } = await findPlayer(req.params.player);
+      if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
+      if (!p) return res.status(404).json({ error: "nothing reported for this player yet" });
+      const source = ["direct", "feed"].includes(req.query.source) ? req.query.source : null;
+      const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+      const rows = await store.playerEvents(p.uuid, { source, limit });
+      res.json({ events: rows.map((x) => ({
+        id: x.id, sender: x.sender, receiver: x.receiver, amount: money.format(x.amountCents),
+        tax: x.taxCents === null ? null : money.format(x.taxCents), source: x.source, status: x.status,
+        reporterCount: x.reporterCount, observedAt: x.observedAt, checkedAt: x.checkedAt })) });
+    } catch (e) { next(e); }
+  });
+
+  // A stat over time: ?resolution=daily (kept for good, default) or raw (last RETENTION_DAYS), ?days=N.
+  app.get("/v1/history/:player/:stat", ...read, async (req, res, next) => {
+    try {
+      const stat = req.params.stat === "playtime" ? "playtime_ms" : req.params.stat;
+      if (stat !== "money" && !INT_STATS.includes(stat)) return res.status(400).json({ error: "unknown stat" });
+      const { bad, player: p } = await findPlayer(req.params.player);
+      if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
+      if (!p) return res.status(404).json({ error: "nothing reported for this player yet" });
+      const daily = req.query.resolution !== "raw";
+      const maxDays = daily ? 3650 : config.retentionDays;
+      const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), maxDays);
+      const rows = await store.history(p.uuid, stat, { daily, since: clock() - days * 86_400_000, limit: 1000 });
+      const fmt = (v) => (stat === "money" ? money.format(v) : v.toString());
+      res.json({ uuid: p.uuid, name: p.name, stat, resolution: daily ? "daily" : "raw", points: rows.map((r) => ({ at: r.at, value: fmt(r.value) })) });
     } catch (e) { next(e); }
   });
 
