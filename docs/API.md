@@ -2,13 +2,13 @@
 
 All bodies are JSON. Money is a decimal string with two places (`"1234.50"`), never a float.
 Writes need `Authorization: Bearer <token>`: a player token (below), a reporter key `<id>:<secret>` from `REPORTER_KEYS`, or the admin key (which, like a reporter key, can report any player).
-Reads are open unless `PUBLIC_READ=false`. Limits: 120 reads/min, 60 writes/min per key or IP.
+Reads are open unless `PUBLIC_READ=false`. Limits: 120 reads/min and 60 writes/min, counted per token (per IP only for anonymous reads), never globally.
 
 ## Who can write
 
 Anyone running the mod. The mod signs in with the player's Minecraft account (below) and gets a token.
-A player token can report **only its own account's stats**. Fixed reporter keys (`REPORTER_KEYS`) and the
-admin key can report anyone; the maintainer uses them for trusted tools.
+A player token can report **only its own account's stats**, and a direct payment only if it is the sender or receiver. Reporter keys (`REPORTER_KEYS`) and the
+admin key can report anyone; they are for the operator's own tools and are never handed out publicly.
 
 ### Sign in
 
@@ -20,26 +20,63 @@ admin key can report anyone; the maintainer uses them for trusted tools.
 ## Players
 
 Stats the mod can report: `money`, `shards`, `kills`, `deaths`, `mobs_killed`, `broken_blocks`,
-`placed_blocks`, `playtime_ms` (the same set the official API had), plus `rank`.
-Money is a decimal string; the others are whole numbers (number or string).
+`placed_blocks`, `playtime_ms` (the same set the official API had), plus `ah_income`, `order_income`, `sell_income` (running totals in cents), and `rank`.
+Money is a decimal string; the others are whole numbers (number or string). Every change is logged (see History).
 
 | Route | Notes |
 |---|---|
-| `GET /v1/player/:player` | UUID (dashes optional) or username. `{ uuid, name, rank, online, onlineSeenAt, stats, observedAt, stale }`. 404 until someone has reported them. |
-| `GET /v1/online` | Players seen in a reporter's tab list in the last 2 minutes. |
+| `GET /v1/player/:player` | UUID (dashes optional) or username. `{ uuid, name, rank, stats, observedAt, stale }`. 404 until someone has reported them. |
 | `GET /v1/balance/:player`, `GET /v1/balance/top?limit=` | Money only. |
 | `POST /v1/balance/bulk` | `{ "uuids": [...] }`, 1-1000. `{ balances: [{ uuid, name, balance, observedAt, stale }], missing: [uuid] }`. For bots that track a list of players: sum or rank them yourself. |
 | `GET /v1/stats/:player` | Official-API shape: `{ status, result: { money, kills, deaths, shards, playtime (ms), ... } }`, values as strings. Only stats someone reported are present. |
-| `GET /v1/lookup/:player` | Official-API shape: `{ status, result: { username, uuid, rank?, location? } }`. `location` is `"DonutSMP"` while online. |
+| `GET /v1/lookup/:player` | Official-API shape: `{ status, result: { username, uuid, rank? } }`. |
 | `GET /v1/leaderboards/:type/:page` | `type`: `money`, `kills`, `deaths`, `shards`, `playtime`, `mobs_killed`, `broken_blocks`, `placed_blocks`. 50 per page. `{ status, result: [{ username, uuid, value }] }`. |
 | `POST /v1/ingest/player` | `{ "players": [{ "uuid", "name", "rank"?, "stats": { ... }, "observedAt"? }] }`, 1-50. Only the stats sent change; an older `observedAt` never overwrites newer data. |
-| `POST /v1/ingest/online` | `{ "players": [{ "uuid", "name" }] }`, up to 500. The tab list; refreshes those players' online status. |
 | `POST /v1/ingest/balance` | Older money-only form of ingest/player: `{ "observations": [{ uuid, name, balance }] }`. |
 
 Ingest returns `{ accepted, rejected: [{ index, error }] }`.
 
+### History
+
+| Route | Notes |
+|---|---|
+| `GET /v1/history/:player/:stat?resolution=daily\|raw&days=30` | `stat` is `money` or any stat above. `daily` (default, up to 3650 days) is the last value of each day, kept indefinitely. `raw` is every change, kept `RETENTION_DAYS` (90) and pruned nightly. Max 1000 points: `{ points: [{ at, value }] }`. |
+
+## Payments and income events
+
+The mod reports payment lines it sees (`You paid NAME $N (+$T tax)`, feed lines such as `NAME was paid $N by NAME2`). Each is stored at once with
+`status: "unconfirmed"`; a status never blocks or deletes a write. `source` is `direct` (the reporter was a party) or `feed` (a followed player's line).
+
+| Route | Notes |
+|---|---|
+| `POST /v1/ingest/event` | `{ sender: { name, uuid? }, receiver: { name, uuid? }, amount, tax?, source: "direct"\|"feed", observedAt? }`. Names are resolved to UUIDs by the API (Mojang; `.Name` Bedrock names get a stable made-up id). Same sender, receiver and amount within `EVENT_DEDUP_WINDOW_MS` (1 s) is one event: `{ id, duplicate }`. A player token may send `direct` only as the sender or receiver. |
+| `GET /v1/events/:player?source=&limit=` | Newest first, that player as sender or receiver. `{ id, sender, receiver, amount, tax, source, status, reporterCount, observedAt, checkedAt }`. There is deliberately no query for the events between two given players. |
+
+`status` is `unconfirmed`, `consistent`, `contradicted` or `confirmed`. A job runs every 5 minutes: for an event older than 10 minutes it compares the receiver's `money`
+history just before and just after it (each within 10 minutes). Balance up by at least the amount: `consistent`; both samples present and it did not: `contradicted`; otherwise it stays `unconfirmed` and is retried for 24 hours.
+This is a weak check (a receiver who spent money in between looks contradicted). `confirmed` (a second matching witness, which would raise `reporterCount`) is reserved and not set yet. Events are deleted after 90 days.
+
+### On-demand lookups
+
+A read by **name** (`/v1/player/:name`, `/v1/balance/:name`, `/v1/stats/:name`) for a player with no data, or money older than 10 minutes
+(`REFRESH_AFTER_MS`), queues a lookup. Any mod with lookups on (the default) claims it, runs the balance command for that name and posts the amount.
+The answer says `refreshing: true` until it arrives. Add `?wait=8` (seconds, max 10) to hold the response until the fresh balance is in:
+
+```
+GET /v1/balance/Steve?wait=8   ->  { name, balance, observedAt, stale, refreshing: false }
+```
+
+Only money can be fetched this way, and only while at least one mod user is on the server. The player does not need to be online or
+running the mod. The API resolves the name to a UUID itself (Mojang lookup; names starting with `.` are Bedrock and get a made-up stable id).
+Nothing runs when nobody reads, and `LOOKUPS=false` turns the queue off.
+
+| Route | Notes |
+|---|---|
+| `POST /v1/work/claim` | Player token. Returns up to one `{ "lookups": [{ "name" }] }` and marks it yours. |
+| `POST /v1/work/result` | Player token. `{ name, money }`, accepted only from the player who claimed `name`. |
+
 **Coverage.** There is no server-side source: the API only knows players who run the mod (their own
-stats) plus who appeared in someone's tab list. A player who never ran the mod has no stats.
+stats) plus whoever is looked up on demand (balance only).
 
 ## Auction house
 

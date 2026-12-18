@@ -31,14 +31,14 @@ The stat list matches what the official API offered (`stats` + `lookup` + leader
 | `kills`, `deaths` | sidebar scoreboard |
 | `playtime_ms` | sidebar scoreboard (text like `1d 2h`, converted to ms) |
 | `mobs_killed`, `broken_blocks`, `placed_blocks` | not on the sidebar; only if the player opens a stats screen or runs `/stats` themselves |
-| `rank` | tab list / name tag |
-| online roster | the client's tab list (`PlayerInfo` UUIDs and names of everyone online) |
+| `rank` | sidebar scoreboard (optional `rankPattern`) |
+| payments | system and feed lines matching `eventRules` (see below) |
 
 Rules the mod follows:
 
-- **Passive.** Reads the scoreboard, tab list and chat the player already sees. It never sends commands or clicks.
+- **Reads only what the player sees**: the sidebar and system/feed lines, never player chat. The only command it ever sends is the balance command (below); it never clicks or reacts to chat.
 - **Own account only for stats.** The API only accepts a player's stats from that player's token.
-- **Roster for everyone.** The tab list gives who is online (names and UUIDs) with no extra reading.
+- **No roster, no radar.** The mod does not read or report the tab list, positions or who is online together.
 - **Opt-in and server-gated.** Active only on DonutSMP's addresses; an on/off toggle; shows what it sends.
 - **Minimal data.** UUID, username, stats, rank. Never chat, coordinates, IP or tokens.
 - **Anchored parsing.** Lines are parsed with per-version patterns in a config file; anything that
@@ -53,8 +53,24 @@ On first run the mod calls `POST /v1/auth/start`, joins that `serverId` with Moj
 ## Sending
 
 - Own stats: `POST /v1/ingest/player` when a value changed, at most every 30 s, and every 10 min regardless.
-- Roster: `POST /v1/ingest/online` every 60 s while on DonutSMP.
+- Payments: `POST /v1/ingest/event` for each line that matches a rule in `eventRules`. Failed or rate-limited reports go to `config/donutapi-queue.json` (max 200) and are retried every 30 s; state is reset when you leave the server.
 - Reports queue on disk if the API is down; HTTP runs on a worker thread, HTTPS only.
+
+## Background /bal
+
+Two things send `/bal`, never more than one command per 30 s in total, never in the first minute on a server, and the reply line is hidden from chat:
+
+- **Own balance on a timer**, default every 5 minutes (`balIntervalMin`, at least 3). `/donutapi bal on|off|interval <min>`. `/donutapi status` shows the last check.
+- **Lookups for other players**, only when the API has a queued request (below). `/donutapi lookups on|off`.
+
+Reply wording seen so far: `You have $320,378,611` and `NAME has $43.7`; `replyPattern` in the config matches both.
+
+## On-demand lookups (on by default)
+
+Unless you run `/donutapi lookups off`, the API borrows your client to read other players' balances, but only when someone has just asked
+for one. The mod claims a queued name (the player can be offline; Bedrock `.names` work), runs `/bal <name>` once, hides that reply line, parses the amount
+(`lookupPattern` in the config; a guess until checked against the real reply) and posts it back. At most one lookup every 10 seconds.
+It is an automated command, so it is on by default only because the project owner chose that: **check that the server allows it.**
 
 ## Auction house (later)
 
@@ -63,12 +79,10 @@ When the player opens the auction GUI the mod can report the listings on the vis
 
 ## Build
 
-Fabric, client only, Minecraft version(s) DonutSMP runs (the AFK profile uses 1.21.11). Gradle with
-Fabric Loom needs `maven.fabricmc.net`.
+Fabric, client only, Minecraft 26.1 and newer (built against 26.1, Java 25, Loom 1.20, Gradle 9.9). Not yet checked on 26.2 to 26.4.
 
 ## Test order
 
 1. Capture real scoreboard and chat lines from DonutSMP into fixtures and unit-test the parsers.
 2. Sign in and report your own stats; compare `GET /v1/player/<you>` with the game.
-3. Roster: compare `GET /v1/online` with the tab list.
 4. Publish for others only after the rules check and an API host are in place.

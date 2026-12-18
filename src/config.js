@@ -28,7 +28,13 @@ function load(env = process.env) {
     adminKey: env.ADMIN_KEY || "",
     publicRead: (env.PUBLIC_READ || "true") !== "false",
     staleMs: parseInt(env.STALE_MS || "86400000", 10),
-    onlineTtlMs: parseInt(env.ONLINE_TTL_MS || "120000", 10),
+    lookups: env.LOOKUPS !== "false",                                    // queue lookups for mods that opted in
+    refreshAfterMs: parseInt(env.REFRESH_AFTER_MS || "600000", 10),      // data older than this is looked up again on a read
+    eventWindowMs: parseInt(env.EVENT_DEDUP_WINDOW_MS || "1000", 10),    // the same payment seen twice this close together is one event
+    eventCheckAfterMs: parseInt(env.EVENT_CHECK_AFTER_MS || "600000", 10), // balance-check an event once it is this old
+    eventCheckWindowMs: parseInt(env.EVENT_CHECK_WINDOW_MS || "600000", 10), // ...using balance reports at most this far either side of it
+    eventCheckGiveUpMs: parseInt(env.EVENT_CHECK_GIVE_UP_MS || "86400000", 10),
+    retentionDays: parseInt(env.RETENTION_DAYS || "90", 10),             // raw change log and events
     listingTtlMs: parseInt(env.LISTING_TTL_MS || "900000", 10),
   };
 }

@@ -3,10 +3,10 @@
   "id": "donutapi",
   "version": "${version}",
   "name": "DonutSMP Community API",
-  "description": "Reports your own DonutSMP stats and who is online to the public DonutSMP Community API.",
+  "description": "Unofficial. Reports your own DonutSMP stats and payments to the public, community-run DonutSMP Community API. Not affiliated with DonutSMP.",
   "authors": ["DonutSMP Community API contributors"],
   "license": "MIT",
   "environment": "client",
   "entrypoints": { "client": ["com.donutapi.DonutApiMod"] },
-  "depends": { "fabricloader": ">=0.16.0", "minecraft": "~1.21.11", "fabric-api": "*" }
+  "depends": { "fabricloader": ">=0.19.0", "minecraft": ">=26.1", "fabric-api": "*" }
 }

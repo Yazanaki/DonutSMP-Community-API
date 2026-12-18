@@ -1,21 +1,21 @@
 # DonutSMP Community API: client mod
 
-A Fabric client mod (Minecraft 1.21.11) that reports your own DonutSMP stats and who is online to the
+Unofficial Fabric client mod (Minecraft 26.1+) that reports your own DonutSMP stats and payments to the
 Community API. See [docs/mod-spec.md](../docs/mod-spec.md) for what it does and why.
-
+**Status: written but never compiled or run.** The Minecraft calls (scoreboard,
 **Status: written but never compiled or run.** The Minecraft calls in `Reporter.java` (scoreboard,
-tab list, `joinServer`) were written from memory of the 1.21.x Mojang-mapped API and may need small
+the sidebar, `joinServer`, `sendCommand`, the game-message event) match what YazanakiClient compiles against 26.1, but this mod has not been built and may need small
 fixes when you build. The default sidebar patterns in `StatsExtractor.defaultPatterns()` are guesses.
 
 ## Build
 
 ```
-./gradlew build        # jar in build/libs/, needs Java 21; the wrapper downloads Gradle 8.14
+./gradlew build        # jar in build/libs/, needs Java 25; the wrapper downloads Gradle 9.9
 ./gradlew test         # Parse and StatsExtractor tests (no Minecraft needed to read them)
 ./gradlew runClient
 ```
 
-Uses Fabric Loom 1.15 (works on Java 21). Newer Loom versions need Java 25; if you move to one, update the Gradle wrapper too. If Loom rejects 1.21.11, use the version Fabric's template page lists for it.
+Uses Fabric Loom 1.20 (the non-remapping plugin `net.fabricmc.fabric-loom`, for unobfuscated 26.x). The Minecraft calls match the ones YazanakiClient already compiles against 26.1, but this mod itself has not been built.
 
 ## First run
 
@@ -26,4 +26,4 @@ Uses Fabric Loom 1.15 (works on Java 21). Newer Loom versions need Java 25; if y
 
 ## Commands
 
-`/donutapi status | on | off | signin | url <https://...> | dump`
+`/donutapi status | on | off | signin | url <https://...> | dump | bal on|off|interval <min> | lookups on|off | events on|off`

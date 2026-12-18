@@ -42,7 +42,8 @@ function balanceObservation(o, now) {
 }
 
 // Whole-number stats the mod can read; all non-negative. playtime is in milliseconds like the official API.
-const INT_STATS = ["shards", "kills", "deaths", "mobs_killed", "broken_blocks", "placed_blocks", "playtime_ms"];
+// *_income stats are running totals in cents, like money.
+const INT_STATS = ["shards", "kills", "deaths", "mobs_killed", "broken_blocks", "placed_blocks", "playtime_ms", "ah_income", "order_income", "sell_income"];
 const RANK_RE = /^[A-Za-z0-9_ +-]{1,32}$/;
 
 /** A player's stats from a reporter; every stat is optional but at least one must be present. */
@@ -82,12 +83,36 @@ function playerObservation(o, now) {
   return { value: { uuid: id, name: nm, rank, stats, observedAt: Math.floor(observedAt) } };
 }
 
-/** One entry of the online roster (the tab list). */
-function rosterEntry(o) {
-  if (!o || typeof o !== "object") return null;
-  const id = uuid(o.uuid);
-  const nm = name(o.name);
-  return id && nm ? { uuid: id, name: nm } : null;
+const SOURCES = ["direct", "feed"];
+
+/** One payment or income event as a reporter saw it. Parties are names (UUID optional); the API resolves the rest. */
+function event(o, now) {
+  if (!o || typeof o !== "object") return { error: "not an object" };
+  const party = (p) => {
+    if (!p || typeof p !== "object") return null;
+    const nm = name(p.name);
+    const id = p.uuid === undefined ? null : uuid(p.uuid);
+    if (!nm || (p.uuid !== undefined && !id)) return null;
+    return { name: nm, uuid: id };
+  };
+  const sender = party(o.sender), receiver = party(o.receiver);
+  if (!sender) return { error: "bad sender" };
+  if (!receiver) return { error: "bad receiver" };
+  if (sender.name.toLowerCase() === receiver.name.toLowerCase()) return { error: "sender and receiver are the same" };
+  const amount = money.parse(o.amount);
+  if (amount === null || amount === 0n) return { error: "bad amount" };
+  let tax = null;
+  if (o.tax !== undefined && o.tax !== null) {
+    tax = money.parse(o.tax);
+    if (tax === null) return { error: "bad tax" };
+  }
+  if (!SOURCES.includes(o.source)) return { error: "source must be direct or feed" };
+  let observedAt = now;
+  if (o.observedAt !== undefined) {
+    observedAt = Number(o.observedAt);
+    if (!Number.isFinite(observedAt) || observedAt > now + 60_000 || observedAt < now - 7 * 86_400_000) return { error: "bad observedAt" };
+  }
+  return { value: { sender, receiver, amountCents: amount, taxCents: tax, source: o.source, observedAt: Math.floor(observedAt) } };
 }
 
 function listing(o) {
@@ -118,4 +143,4 @@ function listing(o) {
   };
 }
 
-module.exports = { uuid, name, item, balanceObservation, playerObservation, rosterEntry, listing, INT_STATS };
+module.exports = { uuid, name, item, balanceObservation, playerObservation, event, listing, INT_STATS };
