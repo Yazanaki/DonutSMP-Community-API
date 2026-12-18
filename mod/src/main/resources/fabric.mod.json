@@ -4,7 +4,7 @@
   "version": "${version}",
   "name": "DonutSMP Community API",
   "description": "Unofficial. Reports your own DonutSMP stats and payments to the public, community-run DonutSMP Community API. Not affiliated with DonutSMP.",
-  "authors": ["DonutSMP Community API contributors"],
+  "authors": ["Yazanaki Empire", "DEMXN13", "DonutSMP Community API contributors"],
   "license": "MIT",
   "environment": "client",
   "entrypoints": { "client": ["com.donutapi.DonutApiMod"] },

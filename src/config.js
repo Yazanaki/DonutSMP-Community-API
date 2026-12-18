@@ -12,7 +12,7 @@ function load(env = process.env) {
     reporters.set(pair.slice(0, i), pair.slice(i + 1));
   }
   return {
-    port: parseInt(env.PORT || "3000", 10),
+    port: parseInt(env.PORT || env.SERVER_PORT || "3000", 10),   // panels (Pterodactyl) set SERVER_PORT
     db: env.DB_HOST
       ? {
           host: env.DB_HOST,
