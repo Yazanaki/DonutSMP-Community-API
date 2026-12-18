@@ -107,6 +107,10 @@ The data is reported by players, so it can be wrong. What the API does about it:
 
 This is a community project and pull requests are welcome. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** first. It explains how to set up, what the project will not do, and how to help the most: sending real samples of the server's chat and sidebar wording.
 
+## License and credit
+
+MIT, copyright Yazanaki Empire (DEMXN13). Anyone may use, change and share it, as long as the copyright notice in [LICENSE](LICENSE) stays with it. That is the credit we ask for: if you fork it or build on it, keep the notice and say where it came from.
+
 ## More
 
 [API reference](docs/API.md) · [Mod design](docs/mod-spec.md) · [Hosting](docs/HOSTING.md) · [Contributing](CONTRIBUTING.md)

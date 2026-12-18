@@ -48,6 +48,10 @@ Mod (Java 25, Fabric, Minecraft 26.1+): see [mod/README.md](mod/README.md). Run 
 
 Database changes must be safe on an existing database: new columns and tables are created by `init()` in `src/store/mysql.js`, and old data is never dropped without a migration.
 
+## License
+
+By opening a pull request you agree that your contribution is released under the project's [MIT license](LICENSE). You keep credit through the git history and the contributors list.
+
 ## Security
 
 Do not open a public issue for a way to forge another player's data or steal a token. Contact the maintainers privately first.
