@@ -41,10 +41,13 @@ final class Reporter {
     private static long lastStatsAt, lastFlushAt;
     private static boolean wasOnServer;
     private static volatile String status = "idle";
+    private static long lastSignInTry;
 
     private Reporter() {}
 
-    static String status() { return status; }
+    private static void setStatus(String s) {
+        if (!s.equals(status)) { status = s; Log.info("status: " + s); }
+    }
 
     /** Runs a network job on the background thread. */
     static void async(Runnable job) { WORKER.execute(job); }
@@ -65,10 +68,15 @@ final class Reporter {
         boolean onServer = mc.player != null && mc.level != null && server != null && cfg.isServer(server.ip);
         if (!onServer && wasOnServer) reset();                      // left the server: forget what we last saw there
         wasOnServer = onServer;
-        if (!cfg.enabled || cfg.api().isEmpty() || cfg.token.isEmpty()) { status = cfg.api().isEmpty() ? "no API address" : cfg.token.isEmpty() ? "not signed in" : "off"; return; }
-        if (!onServer) { status = "not on a configured server"; return; }
-        status = "reporting";
+        if (!cfg.enabled || cfg.api().isEmpty()) { setStatus(cfg.api().isEmpty() ? "no API address in this build" : "off"); return; }
+        if (!onServer) { setStatus("not on a configured server"); return; }
         long now = System.currentTimeMillis();
+        if (cfg.token.isEmpty()) {                                   // first run: sign in by itself, retry every 5 minutes
+            setStatus("signing in");
+            if (now - lastSignInTry >= 300_000) { lastSignInTry = now; signIn(null); }
+            return;
+        }
+        setStatus("reporting");
         Lookup.tick(mc, cfg, now);
 
         if (now - lastStatsAt >= STATS_MIN_GAP_MS) {
@@ -87,17 +95,6 @@ final class Reporter {
     }
 
     static void reset() { lastStats = Map.of(); lastStatsAt = 0; lastFlushAt = 0; Lookup.reset(); }
-
-    /** One line for /donutapi status. */
-    static String statusLine() {
-        Config cfg = Config.get();
-        long last = Lookup.lastOwnAt;
-        String own = !cfg.balTimer ? "own balance check off"
-                : last == 0 ? "own balance check every " + cfg.balIntervalMin + " min (none yet)"
-                : "own balance last checked " + Math.max((System.currentTimeMillis() - last) / 60_000, 0) + " min ago, every " + cfg.balIntervalMin + " min";
-        return status + " | " + own + " | lookups " + (cfg.lookups ? "on" : "off") + " | payment events " + (cfg.events ? "on" : "off")
-                + " | queued reports " + Outbox.size();
-    }
 
     // ── Reading the game ────────────────────────────────────────────────────
 

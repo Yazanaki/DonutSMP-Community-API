@@ -29,7 +29,7 @@ database**. The mod sends data to it; bots read from it. Visitors never touch yo
 ## On a Pterodactyl-style panel (step by step)
 
 1. Create a **new Node server** (not the one running another app). Give it its own **Databases** entry (MariaDB) in the panel.
-2. Set the egg to pull this repo (`https://github.com/Yazanaki/DonutSMP-Community-API`, branch `main`) and run `npm start`. The panel gives the server a port and passes it as `SERVER_PORT`; the app reads that.
+2. On the server's **Startup** tab: set the **Docker image** to Node 20 or newer (the default `nodejs_12` crashes: npm cannot even start), and set **Main file** (`MAIN_FILE`) to `src/index.js`. The egg runs `node <MAIN_FILE>`, not `npm start`. Point it at this repo (`https://github.com/Yazanaki/DonutSMP-Community-API`, branch `main`) with auto update on. The panel passes the port as `SERVER_PORT`; the app reads that.
 3. Put your settings in a `.env` file in the server's file manager, next to `package.json` (copy `.env.example`): `TOKEN_SECRET`, `ADMIN_KEY`, and `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` from the panel's database page. Real environment variables, if the panel has any, win over the file.
 4. Add the reverse proxy / subdomain with HTTPS in front of the server's port, then check `https://your-domain/health` answers `{"ok":true}`.
 5. Restart to deploy. Every restart pulls `main` and reinstalls packages.

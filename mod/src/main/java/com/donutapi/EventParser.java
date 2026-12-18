@@ -29,7 +29,7 @@ public final class EventParser {
 
     /**
      * Wording seen on DonutSMP so far; everything else (auction, orders, /sell) is unknown until real samples
-     * exist, so add rules for it in the config. Check each against /donutapi dump before relying on it.
+     * exist, so add rules for it in the config. Check each against real server output before relying on it.
      */
     public static Map<String, Rule> defaultRules() {
         Map<String, Rule> m = new LinkedHashMap<>();

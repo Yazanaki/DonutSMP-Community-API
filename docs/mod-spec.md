@@ -60,14 +60,14 @@ On first run the mod calls `POST /v1/auth/start`, joins that `serverId` with Moj
 
 Two things send `/bal`, never more than one command per 30 s in total, never in the first minute on a server, and the reply line is hidden from chat:
 
-- **Own balance on a timer**, default every 5 minutes (`balIntervalMin`, at least 3). `/donutapi bal on|off|interval <min>`. `/donutapi status` shows the last check.
-- **Lookups for other players**, only when the API has a queued request (below). `/donutapi lookups on|off`.
+- **Own balance on a timer**, default every 5 minutes (`balIntervalMin`, at least 3). Configured in `donutapi.json` (`balTimer`, `balIntervalMin`).
+- **Lookups for other players**, only when the API has a queued request (below). `lookups` in `donutapi.json`.
 
 Reply wording seen so far: `You have $320,378,611` and `NAME has $43.7`; `replyPattern` in the config matches both.
 
 ## On-demand lookups (on by default)
 
-Unless you run `/donutapi lookups off`, the API borrows your client to read other players' balances, but only when someone has just asked
+Unless `lookups` is turned off in the config, the API borrows your client to read other players' balances, but only when someone has just asked
 for one. The mod claims a queued name (the player can be offline; Bedrock `.names` work), runs `/bal <name>` once, hides that reply line, parses the amount
 (`lookupPattern` in the config; a guess until checked against the real reply) and posts it back. At most one lookup every 10 seconds.
 It is an automated command, so it is on by default only because the project owner chose that: **check that the server allows it.**

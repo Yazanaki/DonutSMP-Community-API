@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
  *  - Own balance on a timer (config balTimer / balIntervalMin, at least 3 minutes).
  *  - Another player's balance, only when the API has a queued request for that name (lookups on).
  * Both share one gap of {@link #MIN_GAP_MS} so the server never sees a burst. The reply line is read, then hidden
- * from chat (nothing appears in chat unless you type a /donutapi command). Nothing here reacts to chat messages:
+ * from chat (the mod never writes to chat). Nothing here reacts to chat messages:
  * a reply is only looked at while a command we sent is waiting for it.
  */
 final class Lookup {

@@ -15,13 +15,12 @@ import java.util.Map;
 
 /** config/donutapi.json. The token is stored here in plain text, like any launcher's saved login. */
 public final class Config {
-    /** Set this to the public API's address before publishing the mod, so players need no setup. */
-    public static final String DEFAULT_API_URL = "";
+    /** The community API this build reports to. Fixed on purpose: using the mod means opting in, and there is nothing to set up. */
+    public static final String API_URL = "";   // TODO set to the hosted API's https address before release
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static Config instance = new Config();
 
-    public String apiUrl = DEFAULT_API_URL;
     public boolean enabled = true;
     public String token = "";
     public List<String> serverAddresses = List.of("donutsmp.net");
@@ -36,7 +35,7 @@ public final class Config {
     public String lookupCommand = "bal {name}";
     /**
      * The whole reply line. Group 1 is the player's name (absent for "You have ..."), group 2 the amount.
-     * Observed: "You have $320,378,611" and "NAME has $43.7". Check with /donutapi dump.
+     * Observed: "You have $320,378,611" and "NAME has $43.7". Check against real server output.
      */
     public String replyPattern = "(?i)^(?:(\\.?[A-Za-z0-9_]{3,16}) has|you have) \\$?\\s*([0-9][0-9.,]*\\s*[KMBT]?)\\s*$";
     // Payments and income read from system/feed lines (EventParser). Never player chat: only lines that match a rule here.
@@ -77,11 +76,10 @@ public final class Config {
 
     private static Path file() { return FabricLoader.getInstance().getConfigDir().resolve("donutapi.json"); }
 
-    /** The API address without a trailing slash, or "" when none is set or it is not HTTPS (localhost may use HTTP). */
+    /** The API address without a trailing slash, or "" when none is built in or it is not HTTPS. */
     public String api() {
-        String u = apiUrl == null ? "" : apiUrl.trim().replaceAll("/+$", "");
-        if (u.startsWith("https://") || u.startsWith("http://localhost") || u.startsWith("http://127.0.0.1")) return u;
-        return "";
+        String u = API_URL.trim().replaceAll("/+$", "");
+        return u.startsWith("https://") ? u : "";
     }
 
     public boolean isServer(String address) {
