@@ -10,12 +10,12 @@ fixes when you build. The default sidebar patterns in `StatsExtractor.defaultPat
 ## Build
 
 ```
-./gradlew build        # jar in build/libs/, needs Java 21 and Gradle 9.9 (the wrapper downloads it)
+./gradlew build        # jar in build/libs/, needs Java 21; the wrapper downloads Gradle 8.14
 ./gradlew test         # Parse and StatsExtractor tests (no Minecraft needed to read them)
 ./gradlew runClient
 ```
 
-If Loom 1.20 asks for a newer Java than you have, use the Loom version Fabric's template page lists for 1.21.11.
+Uses Fabric Loom 1.15 (works on Java 21). Newer Loom versions need Java 25; if you move to one, update the Gradle wrapper too. If Loom rejects 1.21.11, use the version Fabric's template page lists for it.
 
 ## First run
 
