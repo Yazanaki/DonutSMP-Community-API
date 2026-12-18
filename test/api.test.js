@@ -126,3 +126,15 @@ test("yazanaki: members are admin-only and the total covers every member and bra
     assert.equal((await t.call("GET", "/v1/yazanaki/balance/branch/nowhere")).status, 404);
   } finally { t.close(); }
 });
+
+test("yazanaki: stateless sum over a uuid list, and the official-style stats route", async () => {
+  const t = await boot({ yazanaki: true });
+  try {
+    await t.call("POST", "/v1/ingest/balance", { observations: [
+      { uuid: UUID_A, name: "Steve", balance: "10" }, { uuid: UUID_B, name: "Alex", balance: "5.5" } ] }, KEY);
+    const r = (await t.call("POST", "/v1/yazanaki/balance/sum", { uuids: [UUID_A, UUID_B, "55555555555555555555555555555555", "junk"] })).body;
+    assert.deepEqual([r.total, r.members, r.counted, r.missing], ["15.50", 3, 2, 1]);
+    assert.equal((await t.call("POST", "/v1/yazanaki/balance/sum", { uuids: "x" })).status, 400);
+    assert.deepEqual((await t.call("GET", "/v1/stats/Alex")).body, { status: 200, result: { money: "5.50" } });
+  } finally { t.close(); }
+});

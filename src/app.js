@@ -65,6 +65,18 @@ function createApp({ store, config, extend, clock = Date.now }) {
     } catch (e) { next(e); }
   });
 
+  // Same shape as the official API's /v1/stats/{user}, so KenzAI's existing client can point at
+  // this API. Only `money` is known; the rest of the official stats are not reported by the mod.
+  app.get("/v1/stats/:player", ...read, async (req, res, next) => {
+    try {
+      const nm = V.name(req.params.player);
+      if (!nm) return res.status(400).json({ status: 400, message: "bad username" });
+      const b = await store.getBalanceByName(nm);
+      if (!b) return res.status(404).json({ status: 404, message: "no balance reported for this player yet" });
+      res.json({ status: 200, result: { money: money.format(b.cents) } });
+    } catch (e) { next(e); }
+  });
+
   app.post("/v1/ingest/balance", ...report, async (req, res, next) => {
     try {
       const list = req.body && req.body.observations;

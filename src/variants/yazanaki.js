@@ -42,6 +42,18 @@ function extend(app, { store, config, clock, readLimit }) {
     return agg.sumBalances(members, balances, clock(), config.staleMs);
   };
 
+  // Stateless total for a list KenzAI sends with the request (no stored member list needed).
+  app.post("/v1/yazanaki/balance/sum", ...read, async (req, res, next) => {
+    try {
+      const list = req.body && req.body.uuids;
+      if (!Array.isArray(list) || list.length > 5000) {
+        return res.status(400).json({ error: "uuids must be an array of at most 5000" });
+      }
+      const uuids = [...new Set(list.map(V.uuid).filter(Boolean))];
+      res.json(await summary(uuids.map((uuid) => ({ uuid }))));
+    } catch (e) { next(e); }
+  });
+
   // Everyone, plus one total per branch. This is what the branch view embed reads.
   app.get("/v1/yazanaki/balance/total", ...read, async (req, res, next) => {
     try {

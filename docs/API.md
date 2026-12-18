@@ -10,6 +10,7 @@ Reads are open unless `PUBLIC_READ=false`. Limits: 120 reads/min, 60 writes/min 
 |---|---|
 | `GET /v1/balance/:player` | `:player` is a UUID (dashes optional) or a username. 404 until a reporter has seen them. |
 | `GET /v1/balance/top?limit=10` | Richest players we know of (max 100). |
+| `GET /v1/stats/:player` | Same shape as the official API: `{ status, result: { money } }`. Only `money` is filled in. |
 | `POST /v1/ingest/balance` | Reporter. `{ "observations": [{ "uuid", "name", "balance", "observedAt"? }] }`, 1-50 items. `observedAt` is ms epoch, default now; an older observation never replaces a newer one. |
 
 Response shape: `{ uuid, name, balance, observedAt, stale }`. Ingest returns `{ accepted, rejected: [{index, error}] }`.
@@ -33,6 +34,7 @@ A listing is identified by seller + item + count + price, so two identical listi
 | Route | Notes |
 |---|---|
 | `PUT /v1/yazanaki/members` | Admin. Replaces the member list: `{ "members": [{ "uuid", "name", "branch" }] }`. KenzAI pushes this (linked Minecraft accounts and their branch). |
+| `POST /v1/yazanaki/balance/sum` | `{ "uuids": [...] }` (max 5000). Total for exactly those players, no stored list needed. KenzAI's branch embed uses this. |
 | `GET /v1/yazanaki/balance/total` | Combined balance of all members, plus a `branches` object with one summary per branch. |
 | `GET /v1/yazanaki/balance/branch/:branch` | One branch (case-insensitive). 404 if it has no members. |
 | `GET /v1/yazanaki/balance/top?limit=10` | Richest members. |
