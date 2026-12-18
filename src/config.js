@@ -29,6 +29,8 @@ function load(env = process.env) {
     publicRead: (env.PUBLIC_READ || "true") !== "false",
     staleMs: parseInt(env.STALE_MS || "86400000", 10),
     onlineTtlMs: parseInt(env.ONLINE_TTL_MS || "120000", 10),
+    lookups: env.LOOKUPS !== "false",                                    // queue lookups for mods that opted in
+    refreshAfterMs: parseInt(env.REFRESH_AFTER_MS || "600000", 10),      // data older than this is looked up again on a read
     listingTtlMs: parseInt(env.LISTING_TTL_MS || "900000", 10),
   };
 }

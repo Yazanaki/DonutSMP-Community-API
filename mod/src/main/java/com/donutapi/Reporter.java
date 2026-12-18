@@ -47,6 +47,9 @@ final class Reporter {
 
     static String status() { return status; }
 
+    /** Runs a network job on the background thread. */
+    static void async(Runnable job) { WORKER.execute(job); }
+
     /** Called every client tick. Does real work once a second. */
     static void tick(Minecraft mc) {
         if (++ticks % 20 != 0) return;
@@ -56,6 +59,7 @@ final class Reporter {
         if (mc.player == null || mc.level == null || server == null || !cfg.isServer(server.ip)) { status = "not on a configured server"; return; }
         status = "reporting";
         long now = System.currentTimeMillis();
+        Lookup.tick(mc, cfg, now);
 
         if (now - lastStatsAt >= STATS_MIN_GAP_MS) {
             Map<String, String> stats = StatsExtractor.extract(sidebarLines(mc), cfg.patterns);

@@ -87,6 +87,49 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
     } catch (e) { next(e); }
   });
 
+  // ── On-demand lookups ───────────────────────────────────────────────────
+  // A read of a player nobody has reported recently queues a lookup. A mod that opted in claims it,
+  // runs /bal for that name and posts the answer. The queue lives in memory: a restart just forgets it.
+  const wanted = new Map();    // lowercase name -> { name, at }
+  const claimed = new Map();   // lowercase name -> { by (uuid), at }
+  const sweepLookups = (now) => {
+    for (const [k, v] of wanted) if (now - v.at > 120_000) wanted.delete(k);
+    for (const [k, v] of claimed) if (now - v.at > 60_000) claimed.delete(k);
+  };
+  const playerOnly = [requireRole(config, "player"), writeLimit];
+
+  // `names` is who the mod can see in its tab list (it can only look up players it can resolve to a UUID).
+  app.post("/v1/work/claim", ...playerOnly, async (req, res) => {
+    const names = Array.isArray(req.body && req.body.names) ? req.body.names.slice(0, 600) : [];
+    const now = clock();
+    sweepLookups(now);
+    const out = [];
+    for (const n of names) {
+      const k = typeof n === "string" ? n.toLowerCase() : "";
+      const w = wanted.get(k);
+      if (!w || out.length >= 3) continue;
+      wanted.delete(k);
+      claimed.set(k, { by: req.who.uuid, at: now });
+      out.push({ name: w.name });
+    }
+    res.json({ lookups: out });
+  });
+
+  // Only the mod that claimed a name may answer it, and only about that name.
+  app.post("/v1/work/result", ...playerOnly, async (req, res, next) => {
+    try {
+      const b = req.body || {};
+      const k = typeof b.name === "string" ? b.name.toLowerCase() : "";
+      const c = claimed.get(k);
+      if (!c || c.by !== req.who.uuid) return res.status(403).json({ error: "this lookup was not claimed by you" });
+      const r = V.playerObservation({ uuid: b.uuid, name: b.name, stats: { money: b.money } }, clock());
+      if (r.error) return res.status(400).json({ error: r.error });
+      claimed.delete(k);
+      await store.upsertPlayer(r.value, req.who.id);
+      res.json({ ok: true });
+    } catch (e) { next(e); }
+  });
+
   // ── Players: stats, balance, online ─────────────────────────────────────
   const isStale = (p, now) => now - p.observedAt > config.staleMs;
   const statsJson = (p) => {
@@ -95,11 +138,28 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
     for (const k of INT_STATS) if (p.stats[k] !== undefined) out[k] = p.stats[k].toString();
     return out;
   };
-  const findPlayer = async (key) => {
+  // With `req`, a lookup by name that finds nothing (or old money) asks a mod for a fresh /bal, and
+  // ?wait=N (seconds, max 10) holds the answer until it arrives.
+  const findPlayer = async (key, req) => {
     const id = V.uuid(key);
     const nm = id ? null : V.name(key);
     if (!id && !nm) return { bad: true };
-    return { player: id ? await store.getPlayer(id) : await store.getPlayerByName(nm) };
+    let player = id ? await store.getPlayer(id) : await store.getPlayerByName(nm);
+    let refreshing = false;
+    const now = clock();
+    if (req && nm && config.lookups && (!player || player.cents === null || now - player.observedAt > config.refreshAfterMs)) {
+      refreshing = true;
+      sweepLookups(now);
+      const k = nm.toLowerCase();
+      if (!wanted.has(k) && !claimed.has(k) && wanted.size < 200) wanted.set(k, { name: nm, at: now });
+      const end = Date.now() + Math.min(Math.max(Number(req.query.wait) || 0, 0), 10) * 1000;
+      while (Date.now() < end) {
+        await new Promise((r) => setTimeout(r, 250));
+        const fresh = await store.getPlayerByName(nm);
+        if (fresh && fresh.cents !== null && fresh.observedAt >= now) { player = fresh; refreshing = false; break; }
+      }
+    }
+    return { player, refreshing };
   };
   const onlineAt = async (uuid, now) => {
     const t = await store.onlineSeenAt(uuid);
@@ -109,13 +169,13 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
   // The whole picture of one player.
   app.get("/v1/player/:player", ...read, async (req, res, next) => {
     try {
-      const { bad, player: p } = await findPlayer(req.params.player);
+      const { bad, player: p, refreshing } = await findPlayer(req.params.player, req);
       if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
-      if (!p) return res.status(404).json({ error: "nothing reported for this player yet" });
+      if (!p) return res.status(404).json({ error: "nothing reported for this player yet", refreshing });
       const now = clock();
       const seen = await onlineAt(p.uuid, now);
       res.json({ uuid: p.uuid, name: p.name, rank: p.rank, online: seen !== null, onlineSeenAt: seen,
-        stats: statsJson(p), observedAt: p.observedAt, stale: isStale(p, now) });
+        stats: statsJson(p), observedAt: p.observedAt, stale: isStale(p, now), refreshing });
     } catch (e) { next(e); }
   });
 
@@ -138,10 +198,10 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
 
   app.get("/v1/balance/:player", ...read, async (req, res, next) => {
     try {
-      const { bad, player: p } = await findPlayer(req.params.player);
+      const { bad, player: p, refreshing } = await findPlayer(req.params.player, req);
       if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
-      if (!p || p.cents === null) return res.status(404).json({ error: "no balance reported for this player yet" });
-      res.json(balanceJson(p, clock(), config.staleMs));
+      if (!p || p.cents === null) return res.status(404).json({ error: "no balance reported for this player yet", refreshing });
+      res.json({ ...balanceJson(p, clock(), config.staleMs), refreshing });
     } catch (e) { next(e); }
   });
 
@@ -164,9 +224,9 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
   // Values are strings like the official API's. Only what reporters have seen is present.
   app.get("/v1/stats/:player", ...read, async (req, res, next) => {
     try {
-      const { bad, player: p } = await findPlayer(req.params.player);
+      const { bad, player: p, refreshing } = await findPlayer(req.params.player, req);
       if (bad) return res.status(400).json({ status: 400, message: "bad username" });
-      if (!p) return res.status(404).json({ status: 404, message: "nothing reported for this player yet" });
+      if (!p) return res.status(404).json({ status: 404, message: "nothing reported for this player yet", refreshing });
       const { playtime_ms: ms, ...rest } = statsJson(p);
       res.json({ status: 200, result: { ...rest, ...(ms !== undefined ? { playtime: ms } : {}) } });
     } catch (e) { next(e); }

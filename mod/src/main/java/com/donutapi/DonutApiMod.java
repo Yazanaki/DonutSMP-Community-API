@@ -5,6 +5,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
@@ -16,12 +17,17 @@ public final class DonutApiMod implements ClientModInitializer {
     public void onInitializeClient() {
         Config.load();
         ClientTickEvents.END_CLIENT_TICK.register(Reporter::tick);
+        // Hides the one chat line that is the reply to an on-demand lookup.
+        ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> overlay || !Lookup.onGameMessage(message));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
                 ClientCommandManager.literal("donutapi")
                         .executes(ctx -> { say(Reporter.status().isEmpty() ? "idle" : "Status: " + Reporter.status()); return 1; })
                         .then(ClientCommandManager.literal("status").executes(ctx -> { say("Status: " + Reporter.status()); return 1; }))
                         .then(ClientCommandManager.literal("on").executes(ctx -> { Config.get().enabled = true; Config.save(); Reporter.reset(); say("Reporting is on."); return 1; }))
                         .then(ClientCommandManager.literal("off").executes(ctx -> { Config.get().enabled = false; Config.save(); say("Reporting is off."); return 1; }))
+                        .then(ClientCommandManager.literal("lookups")
+                                .then(ClientCommandManager.literal("on").executes(ctx -> { Config.get().lookups = true; Config.save(); say("Lookups on: when someone asks the API for a player it has no balance for, this client runs /bal for that player (at most one every 10 s). Make sure the server allows that."); return 1; }))
+                                .then(ClientCommandManager.literal("off").executes(ctx -> { Config.get().lookups = false; Config.save(); say("Lookups off."); return 1; })))
                         .then(ClientCommandManager.literal("signin").executes(ctx -> {
                             if (Config.get().api().isEmpty()) { say("Set the API address first: /donutapi url https://..."); return 0; }
                             say("Signing in with your Minecraft account...");

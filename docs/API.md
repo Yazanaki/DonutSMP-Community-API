@@ -38,6 +38,24 @@ Money is a decimal string; the others are whole numbers (number or string).
 
 Ingest returns `{ accepted, rejected: [{ index, error }] }`.
 
+### On-demand lookups
+
+A read by **name** (`/v1/player/:name`, `/v1/balance/:name`, `/v1/stats/:name`) for a player with no data, or money older than 10 minutes
+(`REFRESH_AFTER_MS`), queues a lookup. A mod that turned lookups on claims it, runs the balance command for that name and posts the amount.
+The answer says `refreshing: true` until it arrives. Add `?wait=8` (seconds, max 10) to hold the response until the fresh balance is in:
+
+```
+GET /v1/balance/Steve?wait=8   ->  { name, balance, observedAt, stale, refreshing: false }
+```
+
+Only money can be fetched this way, and only for players in the tab list of a mod user who is on the server right now.
+Nothing runs when nobody reads, and `LOOKUPS=false` turns the queue off.
+
+| Route | Notes |
+|---|---|
+| `POST /v1/work/claim` | Player token. `{ "names": [tab list names] }` returns up to 3 `{ "lookups": [{ "name" }] }` and marks them yours. |
+| `POST /v1/work/result` | Player token. `{ name, uuid, money }`, accepted only from the player who claimed `name`. |
+
 **Coverage.** There is no server-side source: the API only knows players who run the mod (their own
 stats) plus who appeared in someone's tab list. A player who never ran the mod has no stats.
 

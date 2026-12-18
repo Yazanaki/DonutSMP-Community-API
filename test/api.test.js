@@ -207,3 +207,43 @@ test("sign-in: a Minecraft account proves itself to Mojang, gets a token, and ma
     assert.equal(r.body.accepted, 1);
   } finally { server.close(); }
 });
+
+test("on-demand lookups: a read queues one, only the claiming player can answer, ?wait returns the fresh balance", async () => {
+  const config = load({ TOKEN_SECRET: "secret-secret", REPORTER_KEYS: "alice:s3cret" });
+  const store = new MemoryStore();
+  const app = createApp({ store, config, clock: () => 1_000_000_000_000 });
+  const server = await new Promise((r) => { const s = http.createServer(app).listen(0, () => r(s)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, path, body, key) => {
+    const res = await fetch(base + path, { method, headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, body: await res.json() };
+  };
+  const { issueToken } = require("../src/auth");
+  const mod = issueToken(config, UUID_A, 1_000_000_000_000);                       // the mod user, "Steve"
+  const other = issueToken(config, UUID_B.replace(/-/g, ""), 1_000_000_000_000);   // a different player
+  const ALEX = "33333333333333333333333333333333";
+  try {
+    // Nobody has reported Alex: the read says so and queues a lookup (twice is still one).
+    let r = await call("GET", "/v1/player/Alex");
+    assert.deepEqual([r.status, r.body.refreshing], [404, true]);
+    await call("GET", "/v1/balance/Alex");
+
+    // Only players can claim; names the mod can't see in its tab list stay queued.
+    assert.equal((await call("POST", "/v1/work/claim", { names: ["Alex"] }, "alice:s3cret")).status, 403);
+    assert.deepEqual((await call("POST", "/v1/work/claim", { names: ["Bob_"] }, mod)).body.lookups, []);
+    assert.deepEqual((await call("POST", "/v1/work/claim", { names: ["bob_", "alex"] }, mod)).body.lookups, [{ name: "Alex" }]);
+    assert.deepEqual((await call("POST", "/v1/work/claim", { names: ["alex"] }, other)).body.lookups, []);   // already claimed
+
+    // Someone else cannot answer it; the claimer can, and only with a valid amount.
+    assert.equal((await call("POST", "/v1/work/result", { name: "Alex", uuid: ALEX, money: "5" }, other)).status, 403);
+    assert.equal((await call("POST", "/v1/work/result", { name: "Alex", uuid: ALEX, money: "lots" }, mod)).status, 400);
+
+    // A reader that waits gets the answer as soon as it is posted.
+    const waiting = call("GET", "/v1/balance/Alex?wait=5");
+    await new Promise((res) => setTimeout(res, 300));
+    assert.equal((await call("POST", "/v1/work/result", { name: "Alex", uuid: ALEX, money: "1234.5" }, mod)).status, 200);
+    r = await waiting;
+    assert.deepEqual([r.status, r.body.balance, r.body.refreshing], [200, "1234.50", false]);
+    assert.equal((await call("POST", "/v1/work/result", { name: "Alex", uuid: ALEX, money: "1" }, mod)).status, 403);  // one answer per claim
+  } finally { server.close(); }
+});
