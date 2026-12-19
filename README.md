@@ -13,7 +13,8 @@ players' game (mod) ──> Community API ──> Discord bots, websites, you
 
 Because the data comes from mod users, the API knows a player when a mod user has reported them or looked them up. If nobody running the mod is on the server, nothing new comes in.
 
-![Uploading image.png…]()
+<img width="2400" height="1260" alt="image" src="https://github.com/user-attachments/assets/ae60792b-a839-4d49-97da-125aaf0934f3" />
+
 
 
 ## I want to read data (bots and websites)
