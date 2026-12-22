@@ -10,7 +10,7 @@ fixes when you build. The default sidebar patterns in `StatsExtractor.defaultPat
 ## Build
 
 ```
-./gradlew build        # jar in build/libs/, needs Java 25; the wrapper downloads Gradle 9.9
+./gradlew build        # jar in build/libs/, needs Java 25; the wrapper downloads Gradle 9.9.4
 ./gradlew test         # Parse and StatsExtractor tests (no Minecraft needed to read them)
 ./gradlew runClient
 ```
