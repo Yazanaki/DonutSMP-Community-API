@@ -1,0 +1,53 @@
+name: Build mod
+
+on:
+  push:
+    branches: [main]
+    paths: ["mod/**", ".github/workflows/build-mod.yml"]
+  pull_request:
+    paths: ["mod/**", ".github/workflows/build-mod.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to attach the jar to a release
+    defaults:
+      run:
+        working-directory: mod
+    steps:
+      - uses: actions/checkout@v4
+
+      # Minecraft 26.x and the Loom plugin need Java 25.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Build and test
+        run: ./gradlew build --no-daemon
+
+      - name: Upload the jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: donutsmp-community-api-mod
+          # build/libs also holds the -sources jar; the mod jar is the one without it.
+          path: |
+            mod/build/libs/*.jar
+            !mod/build/libs/*-sources.jar
+
+      - name: Attach the jar to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in build/libs/*.jar; do
+            case "$f" in *-sources.jar) continue;; esac
+            gh release upload "${{ github.event.release.tag_name }}" "$f" --clobber
+          done
