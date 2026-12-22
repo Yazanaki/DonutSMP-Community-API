@@ -41,7 +41,16 @@ test("balances: reporters write, anyone reads, big numbers stay exact", async ()
     r = await t.call("GET", `/v1/balance/${UUID_A}`);
     assert.equal(r.body.name, "Steve");
     r = await t.call("GET", "/v1/balance/nobody1");
-    assert.equal(r.status, 404);
+    assert.deepEqual([r.status, r.body.balance], [200, "n/d"]);
+  } finally { t.close(); }
+});
+
+test("root and empty reads keep their shape with n/d", async () => {
+  const t = await boot();
+  try {
+    assert.equal((await t.call("GET", "/")).body.status, "ok");
+    assert.equal((await t.call("GET", "/v1/stats/Nobody")).body.result.money, "n/d");
+    assert.equal((await t.call("GET", "/v1/leaderboards/money/1")).body.result[0].value, "n/d");
   } finally { t.close(); }
 });
 
@@ -86,7 +95,7 @@ test("auction: stack sizes weight the median, dead listings disappear", async ()
     const list = (await t.call("GET", "/v1/auction/list?item=diamond&sort=unit&limit=2")).body.listings;
     assert.equal(list[0].seller, "Bob_");
     t.now.t += 16 * 60_000;   // past the 15 min listing TTL
-    assert.equal((await t.call("GET", "/v1/auction/price/diamond")).status, 404);
+    assert.equal((await t.call("GET", "/v1/auction/price/diamond")).body.median, "n/d");
   } finally { t.close(); }
 });
 
@@ -234,7 +243,7 @@ test("sign-in: a Minecraft account proves itself to Mojang, gets a token, and ma
       { uuid: UUID_B.replace(/-/g, ""), name: "Alex", stats: { kills: 999 } } ] }, token);
     assert.equal(r.body.accepted, 1);
     assert.match(r.body.rejected[0].error, /own stats/);
-    assert.equal((await call("GET", "/v1/player/Alex")).status, 404);
+    assert.equal((await call("GET", "/v1/player/Alex")).body.stats.kills, "n/d");
 
     assert.equal((await call("POST", "/v1/ingest/player", { players: [{ uuid: UUID_A, name: "Steve", stats: { kills: 5 } }] }, token.slice(0, -1) + (token.endsWith("0") ? "1" : "0"))).status, 401);
     // A trusted reporter key can still report other people.
@@ -261,12 +270,12 @@ test("on-demand lookups: a read queues one, only the claiming player can answer,
   try {
     // Nobody has reported Alex: the read says so and queues a lookup (twice is still one).
     let r = await call("GET", "/v1/player/Alex");
-    assert.deepEqual([r.status, r.body.refreshing], [404, true]);
+    assert.deepEqual([r.status, r.body.refreshing], [200, true]);
     await call("GET", "/v1/balance/Alex");
 
     // A name Mojang does not know is never queued; Bedrock names (leading ".") are.
     r = await call("GET", "/v1/player/Nobody_");
-    assert.deepEqual([r.status, r.body.refreshing], [404, false]);
+    assert.deepEqual([r.status, r.body.refreshing], [200, false]);
     await call("GET", "/v1/balance/.Demigod3368");
 
     // Only players can claim, no tab list needed; each name goes to one mod.

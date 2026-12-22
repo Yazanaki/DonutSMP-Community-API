@@ -4,6 +4,8 @@ All bodies are JSON. Money is a decimal string with two places (`"1234.50"`), ne
 Writes need `Authorization: Bearer <token>`: a player token (below), a reporter key `<id>:<secret>` from `REPORTER_KEYS`, or the admin key (which, like a reporter key, can report any player).
 Reads are open unless `PUBLIC_READ=false`. Limits: 120 reads/min and 60 writes/min, counted per token (per IP only for anonymous reads), never globally.
 
+**No data yet?** `GET /` describes the API, and every read for a player or item nobody has reported still answers `200` in the normal shape with `"n/d"` (no data) in each value. Lists come back empty or with one `n/d` row.
+
 ## Who can write
 
 Anyone running the mod. The mod signs in with the player's Minecraft account (below) and gets a token.

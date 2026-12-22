@@ -20,6 +20,11 @@ const balanceJson = (b, now, staleMs) => ({
   stale: now - b.observedAt > staleMs,
 });
 
+// "n/d" (no data) fills every value the API has nothing for, so responses keep their shape.
+const ND = "n/d";
+const NO_STATS = () => ({ money: ND, ...Object.fromEntries(INT_STATS.map((k) => [k, ND])) });
+const noBalance = (key) => ({ uuid: V.uuid(key) || ND, name: V.uuid(key) ? ND : key, balance: ND, observedAt: ND, stale: ND });
+
 const listingJson = (l) => ({
   item: l.item,
   seller: l.seller,
@@ -47,6 +52,17 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
   const report = [requireRole(config, "reporter", "admin", "player"), writeLimit];
   // A player token may only report about its own account; reporter/admin keys may report anyone.
   const mayReport = (who, uuid) => who.role !== "player" || who.uuid === uuid;
+
+  app.get("/", (req, res) => res.json({
+    name: "DonutSMP Community API",
+    status: "ok",
+    note: "Values read n/d (no data) until a mod user has reported them.",
+    docs: "https://github.com/Yazanaki/DonutSMP-Community-API/blob/main/docs/API.md",
+    routes: ["/health", "/v1/player/:player", "/v1/balance/:player", "/v1/balance/top", "/v1/stats/:player",
+      "/v1/lookup/:player", "/v1/leaderboards/:type/:page", "/v1/events/:player", "/v1/history/:player/:stat",
+      "/v1/auction/list", "/v1/auction/price/:item"],
+    example: { player: { uuid: ND, name: ND, rank: ND, stats: NO_STATS(), observedAt: ND, stale: ND, refreshing: false } },
+  }));
 
   app.get("/health", (req, res) => res.json({ ok: true, time: clock() }));
 
@@ -197,7 +213,8 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
     try {
       const { bad, player: p, refreshing } = await findPlayer(req.params.player, req);
       if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
-      if (!p) return res.status(404).json({ error: "nothing reported for this player yet", refreshing });
+      if (!p) return res.json({ uuid: V.uuid(req.params.player) || ND, name: V.uuid(req.params.player) ? ND : req.params.player,
+        rank: ND, stats: NO_STATS(), observedAt: ND, stale: ND, refreshing });
       const now = clock();
       res.json({ uuid: p.uuid, name: p.name, rank: p.rank,
         stats: statsJson(p), observedAt: p.observedAt, stale: isStale(p, now), refreshing });
@@ -210,7 +227,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
       const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 100);
       const now = clock();
       const rows = await store.leaderboard("money", 0, limit);
-      res.json({ players: rows.map(({ player }) => balanceJson(player, now, config.staleMs)) });
+      res.json({ players: rows.length ? rows.map(({ player }) => balanceJson(player, now, config.staleMs)) : [noBalance(ND)] });
     } catch (e) { next(e); }
   });
 
@@ -218,7 +235,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
     try {
       const { bad, player: p, refreshing } = await findPlayer(req.params.player, req);
       if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
-      if (!p || p.cents === null) return res.status(404).json({ error: "no balance reported for this player yet", refreshing });
+      if (!p || p.cents === null) return res.json({ ...noBalance(req.params.player), refreshing });
       res.json({ ...balanceJson(p, clock(), config.staleMs), refreshing });
     } catch (e) { next(e); }
   });
@@ -244,7 +261,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
     try {
       const { bad, player: p, refreshing } = await findPlayer(req.params.player, req);
       if (bad) return res.status(400).json({ status: 400, message: "bad username" });
-      if (!p) return res.status(404).json({ status: 404, message: "nothing reported for this player yet", refreshing });
+      if (!p) return res.json({ status: 200, result: { ...NO_STATS(), playtime: ND }, refreshing });
       const { playtime_ms: ms, ...rest } = statsJson(p);
       res.json({ status: 200, result: { ...rest, ...(ms !== undefined ? { playtime: ms } : {}) } });
     } catch (e) { next(e); }
@@ -254,7 +271,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
     try {
       const { bad, player: p } = await findPlayer(req.params.player);
       if (bad) return res.status(400).json({ status: 400, message: "bad username" });
-      if (!p) return res.status(404).json({ status: 404, message: "nothing reported for this player yet" });
+      if (!p) return res.json({ status: 200, result: { username: V.uuid(req.params.player) ? ND : req.params.player, uuid: V.uuid(req.params.player) || ND, rank: ND } });
       res.json({ status: 200, result: { username: p.name, uuid: p.uuid, ...(p.rank ? { rank: p.rank } : {}) } });
     } catch (e) { next(e); }
   });
@@ -265,8 +282,8 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
       if (type !== "money" && !INT_STATS.includes(type)) return res.status(400).json({ status: 400, message: "unknown leaderboard" });
       const page = Math.max(parseInt(req.params.page, 10) || 1, 1);
       const rows = await store.leaderboard(type, (page - 1) * PAGE_SIZE, PAGE_SIZE);
-      res.json({ status: 200, result: rows.map(({ player, value }) => ({
-        username: player.name, uuid: player.uuid, value: type === "money" ? money.format(value) : value.toString() })) });
+      res.json({ status: 200, result: rows.length ? rows.map(({ player, value }) => ({
+        username: player.name, uuid: player.uuid, value: type === "money" ? money.format(value) : value.toString() })) : [{ username: ND, uuid: ND, value: ND }] });
     } catch (e) { next(e); }
   });
 
@@ -339,7 +356,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
     try {
       const { bad, player: p } = await findPlayer(req.params.player);
       if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
-      if (!p) return res.status(404).json({ error: "nothing reported for this player yet" });
+      if (!p) return res.json({ events: [] });
       const source = ["direct", "feed"].includes(req.query.source) ? req.query.source : null;
       const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
       const rows = await store.playerEvents(p.uuid, { source, limit });
@@ -357,7 +374,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
       if (stat !== "money" && !INT_STATS.includes(stat)) return res.status(400).json({ error: "unknown stat" });
       const { bad, player: p } = await findPlayer(req.params.player);
       if (bad) return res.status(400).json({ error: "player must be a uuid or a username" });
-      if (!p) return res.status(404).json({ error: "nothing reported for this player yet" });
+      if (!p) return res.json({ uuid: V.uuid(req.params.player) || ND, name: V.uuid(req.params.player) ? ND : req.params.player, stat, resolution: ND, points: [] });
       const daily = req.query.resolution !== "raw";
       const maxDays = daily ? 3650 : config.retentionDays;
       const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), maxDays);
@@ -384,7 +401,7 @@ function createApp({ store, config, clock = Date.now, fetchImpl = fetch }) {
       const item = V.item(req.params.item);
       if (!item) return res.status(400).json({ error: "bad item" });
       const stats = agg.priceStats(await store.unitPrices(item, clock(), config.listingTtlMs));
-      if (!stats) return res.status(404).json({ error: "no live listings seen for this item" });
+      if (!stats) return res.json({ item, lowest: ND, median: ND, highest: ND, listings: ND, items: ND });
       res.json({ item, ...stats });
     } catch (e) { next(e); }
   });
