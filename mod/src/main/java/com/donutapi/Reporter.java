@@ -158,6 +158,21 @@ final class Reporter {
     // ── Sign-in ─────────────────────────────────────────────────────────────
 
     /**
+     * {@code Services.sessionService()} returns MinecraftSessionService up to 26.2 and SessionService from 26.3,
+     * so a direct call compiled against one version throws NoSuchMethodError on the other. Looked up by name instead.
+     */
+    static void joinServer(Minecraft mc, UUID profileId, String accessToken, String serverId) throws Exception {
+        var sessionService = net.minecraft.server.Services.class.getMethod("sessionService");
+        var join = sessionService.getReturnType().getMethod("joinServer", UUID.class, String.class, String.class);
+        try {
+            join.invoke(sessionService.invoke(mc.services()), profileId, accessToken, serverId);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof Exception cause) throw cause;   // keeps AuthenticationException catchable
+            throw e;
+        }
+    }
+
+    /**
      * Proves to the API that this client owns the logged-in Minecraft account, using the same Mojang
      * call the game makes when joining a server. {@code say} gets a human-readable result (or null).
      */
@@ -175,7 +190,7 @@ final class Reporter {
                     Api.Reply start = Api.post("/v1/auth/start", new JsonObject(), null);
                     if (start.status() != 200) throw new IllegalStateException("start answered " + start.status());
                     String serverId = start.json().get("serverId").getAsString();
-                    mc.services().sessionService().joinServer(profileId, accessToken, serverId);
+                    joinServer(mc, profileId, accessToken, serverId);
                     JsonObject v = new JsonObject();
                     v.addProperty("serverId", serverId);
                     v.addProperty("name", name);
