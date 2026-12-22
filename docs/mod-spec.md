@@ -79,7 +79,7 @@ When the player opens the auction GUI the mod can report the listings on the vis
 
 ## Build
 
-Fabric, client only, Minecraft 26.1 and newer (built against 26.1, Java 25, Loom 1.20, Gradle 9.9). Not yet checked on 26.2 to 26.4.
+Fabric, client only, Minecraft 26.1 and newer (built against 26.1, Java 25, Loom 1.20, Gradle 9.9.4). Not yet checked on 26.2 to 26.4.
 
 ## Test order
 
