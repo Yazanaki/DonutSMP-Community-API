@@ -52,7 +52,9 @@ jobs:
           JARS=$(ls build/libs/*.jar | grep -v -- '-sources.jar')
           gh release view mod-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create mod-latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --prerelease --title "Latest mod build" --notes "Automatic build of the newest main commit."
+              --title "Latest mod build" --notes "Automatic build of the newest main commit."
+          # a normal (non-pre) release, so GitHub lists it in the Releases box and marks it Latest
+          gh release edit mod-latest --prerelease=false --latest --repo "$GITHUB_REPOSITORY"
           gh release upload mod-latest $JARS --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Attach the jar to a published release
