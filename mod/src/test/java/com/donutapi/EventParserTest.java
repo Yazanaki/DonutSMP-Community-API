@@ -24,6 +24,15 @@ class EventParserTest {
                 EventParser.parse("Bob_ bought your diamond_sword for $4,200", "Steve", RULES));
     }
 
+    @Test void realDonutSmpWordingHasASpaceAfterTheDollarSign() {
+        assertEquals(new EventParser.Parsed(".DonutIRS", "NeeIsNee", "1000000000.00", null, "feed"),
+                EventParser.parse("NeeIsNee was paid $ 1B by .DonutIRS", "Steve", RULES));
+        assertEquals(new EventParser.Parsed("NeeIsNee", ".DonutIRS", "50000000000.00", null, "feed"),
+                EventParser.parse("NeeIsNee paid .DonutIRS $ 50B", "Steve", RULES));
+        assertEquals(new EventParser.Parsed("Steve", "Alex_1", "1500.00", "75.00", "direct"),
+                EventParser.parse("You paid Alex_1 $ 1,500 (+$ 75 tax)", "Steve", RULES));
+    }
+
     @Test void chatAndUnknownLinesAreIgnored() {
         assertNull(EventParser.parse("<Bob_> You paid Alex_1 $5", "Steve", RULES));       // a chat prefix breaks the anchored match
         assertNull(EventParser.parse("Bob_: Alex_1 was paid $10 by Bob_", "Steve", RULES));
