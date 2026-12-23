@@ -42,6 +42,7 @@ final class Reporter {
     private static boolean wasOnServer;
     private static volatile String status = "idle";
     private static long lastSignInTry;
+    private static boolean loggedSidebar;
 
     private Reporter() {}
 
@@ -80,7 +81,10 @@ final class Reporter {
         Lookup.tick(mc, cfg, now);
 
         if (now - lastStatsAt >= STATS_MIN_GAP_MS) {
-            Map<String, String> stats = StatsExtractor.extract(sidebarLines(mc), cfg.patterns);
+            List<String> side = sidebarLines(mc);
+            Map<String, String> stats = StatsExtractor.extract(side, cfg.patterns);
+            if (stats.isEmpty()) stats = StatsExtractor.byPosition(side);
+            if (stats.isEmpty() && !side.isEmpty() && !loggedSidebar) { loggedSidebar = true; Log.info("sidebar not recognised: " + side); }
             boolean changed = !stats.isEmpty() && !stats.equals(lastStats);
             if (!stats.isEmpty() && (changed || now - lastStatsAt >= STATS_REFRESH_MS)) {
                 lastStats = stats;

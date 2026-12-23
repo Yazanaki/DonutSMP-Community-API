@@ -60,4 +60,31 @@ public final class StatsExtractor {
         }
         return out;
     }
+
+    private static final Pattern COUNT_LINE = Pattern.compile("^\\W*\\$?\\s*([0-9][0-9.,]*\\s*[KMBT]?)\\s*$");
+    private static final Pattern TIME_LINE = Pattern.compile("^\\W*((?:\\d+\\s*(?:mo|w|d|h|m|s)\\s*)+)$", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * DonutSMP's sidebar has no words, only icons: title (the name), then money, shards, kills, deaths, playtime.
+     * Used when no labelled pattern matched. Strict on purpose: exactly those five lines with number-shaped
+     * values, so another sidebar layout is ignored instead of misread.
+     */
+    public static Map<String, String> byPosition(List<String> lines) {
+        Map<String, String> out = new LinkedHashMap<>();
+        lines = lines.stream().filter(l -> !l.isBlank()).toList();
+        if (lines.size() != 6) return out;
+        String[] names = {"money", "shards", "kills", "deaths"};
+        for (int i = 0; i < 4; i++) {
+            Matcher m = COUNT_LINE.matcher(lines.get(i + 1));
+            if (!m.matches()) return Map.of();
+            String v = CONVERTERS.get(names[i]).apply(m.group(1).trim());
+            if (v == null) return Map.of();
+            out.put(names[i], v);
+        }
+        Matcher t = TIME_LINE.matcher(lines.get(5));
+        String ms = t.matches() ? Parse.playtimeMs(t.group(1).trim()) : null;
+        if (ms == null) return Map.of();
+        out.put("playtime_ms", ms);
+        return out;
+    }
 }

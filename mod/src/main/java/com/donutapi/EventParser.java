@@ -25,7 +25,7 @@ public final class EventParser {
     public record Parsed(String sender, String receiver, String amount, String tax, String source) {}
 
     private static final String NAME = "(?<%s>\\.?[A-Za-z0-9_]{3,16})";
-    private static final String MONEY = "\\$(?<%s>[0-9][0-9.,]*\\s*[KMBT]?)";
+    private static final String MONEY = "\\$\\s*(?<%s>[0-9][0-9.,]*\\s*[KMBT]?)";   // DonutSMP writes "$ 1B", with a space
 
     /**
      * Wording seen on DonutSMP so far; everything else (auction, orders, /sell) is unknown until real samples
@@ -37,6 +37,8 @@ public final class EventParser {
                 + "(?: \\(\\+" + MONEY.formatted("tax") + " tax\\))?$", "sender"));
         m.put("feedPaid", new Rule("feed", "(?i)^" + NAME.formatted("receiver") + " was paid " + MONEY.formatted("amount")
                 + " by " + NAME.formatted("sender") + "$", ""));
+        m.put("feedPaid2", new Rule("feed", "(?i)^(?!You paid )" + NAME.formatted("sender") + " paid " + NAME.formatted("receiver") + " "
+                + MONEY.formatted("amount") + "$", ""));
         m.put("feedBought", new Rule("feed", "(?i)^" + NAME.formatted("sender") + " bought your .+ for " + MONEY.formatted("amount") + "$", "receiver"));
         return m;
     }
