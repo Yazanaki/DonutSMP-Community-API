@@ -37,7 +37,7 @@ public final class EventParser {
                 + "(?: \\(\\+" + MONEY.formatted("tax") + " tax\\))?$", "sender"));
         m.put("feedPaid", new Rule("feed", "(?i)^" + NAME.formatted("receiver") + " was paid " + MONEY.formatted("amount")
                 + " by " + NAME.formatted("sender") + "$", ""));
-        m.put("feedPaid2", new Rule("feed", "(?i)^" + NAME.formatted("sender") + " paid " + NAME.formatted("receiver") + " "
+        m.put("feedPaid2", new Rule("feed", "(?i)^(?!You paid )" + NAME.formatted("sender") + " paid " + NAME.formatted("receiver") + " "
                 + MONEY.formatted("amount") + "$", ""));
         m.put("feedBought", new Rule("feed", "(?i)^" + NAME.formatted("sender") + " bought your .+ for " + MONEY.formatted("amount") + "$", "receiver"));
         return m;
