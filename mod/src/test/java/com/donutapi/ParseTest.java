@@ -49,4 +49,12 @@ class ParseTest {
         Map<String, String> pats = Map.of("money", "([unclosed", "hugs", "(\\d+)");
         assertTrue(StatsExtractor.extract(List.of("Money: 5", "hugs 4"), pats).isEmpty());
     }
+
+    @Test void iconOnlySidebarIsReadByPosition() {
+        var side = List.of("DEMXN13", "\uE001 415M", "\u2605 916", "\uE002 78", "\uE003 57", "\uE004 36d 23h");
+        assertEquals(Map.of("money", "415000000.00", "shards", "916", "kills", "78", "deaths", "57",
+                "playtime_ms", "3193200000"), StatsExtractor.byPosition(side));
+        assertTrue(StatsExtractor.byPosition(List.of("Title", "Rank VIP", "x")).isEmpty());
+        assertTrue(StatsExtractor.byPosition(List.of("DEMXN13", "415M", "916", "78", "abc", "36d 23h")).isEmpty());
+    }
 }
