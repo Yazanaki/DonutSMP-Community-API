@@ -19,7 +19,7 @@ Because the data comes from mod users, the API knows a player when a mod user ha
 
 ## I want to read data (bots and websites)
 
-Reading is open. The address is shown on the project's page (we call it `API` below).
+Reading is open. The API lives at **https://donutapi.bald.host** (we call it `API` below).
 
 ```bash
 curl API/v1/balance/Steve            # { "name": "Steve", "balance": "1500000.50", "stale": false, ... }

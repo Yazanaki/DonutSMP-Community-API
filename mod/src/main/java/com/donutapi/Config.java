@@ -16,7 +16,7 @@ import java.util.Map;
 /** config/donutapi.json. The token is stored here in plain text, like any launcher's saved login. */
 public final class Config {
     /** The community API this build reports to. Fixed on purpose: using the mod means opting in, and there is nothing to set up. */
-    public static final String API_URL = "";   // TODO set to the hosted API's https address before release
+    public static final String API_URL = "https://donutapi.bald.host";
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static Config instance = new Config();
